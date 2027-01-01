@@ -1,12 +1,14 @@
 <div align="center">
 💜
 # SERA AI
-### Premium AI chatbot — Python Flask + modern purple glass UI
+### AI companion — Python Flask + clean white-lavender UI (not React/Vite)
 **Live:** https://sera-ai-assistant.onrender.com
 </div>
 
 ## Features
-- Premium dark-purple glass UI, sidebar, suggestion chips, typing indicator, markdown + code blocks, copy button, chat history
+- Clean white-lavender dashboard + mobile bottom nav, sidebar, typing indicator, markdown/code, copy/regenerate, local chat history
+- Security: rate limit 30/min/IP, 2000-char message cap, 64KB payload cap, security headers/CSP, safe-calc exponent guard, per-browser anonymous task storage
+- Honest placeholders: image generation (prompt help only), file upload (name only), login/signup (none), Go Pro (no payment)
 - Voice input/output (Web Speech API, Chrome)
 - Local brain: greetings/Tanglish, coding templates, GK, math (safe AST), tasks/notes, jokes, study/interview/resume help — always replies instantly, even for "hi"
 - Free LLM: Pollinations text API (no key) with 14s timeout + local fallback. **Honest:** free API can rate-limit/be busy; it is not Muse-level. Set `OPENAI_API_KEY` env on Render for full LLM power.
@@ -18,6 +20,6 @@ pip install -r requirements.txt
 python app.py   # http://127.0.0.1:5000
 python -m pytest tests/ -v
 ```
-Render: build `pip install -r requirements.txt gunicorn`, start `gunicorn app:app --bind 0.0.0.0:$PORT`
+Render: `render.yaml` included; build `pip install -r requirements.txt`, start `gunicorn app:app --bind 0.0.0.0:$PORT`. Free tier spins down (50s+ cold start) and disk is ephemeral — tasks/notes do not persist across restarts. Set `OPENAI_API_KEY` for reliable LLM; without it free Pollinations may rate-limit and user messages go to that third-party API.
 
 Built by **Marripelli Sai Siddartha** · github.com/saisiddartha21

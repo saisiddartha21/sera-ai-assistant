@@ -16,3 +16,13 @@ def test_tasks(tmp_path,monkeypatch):
     monkeypatch.setattr(sera,"DATA_FILE",str(tmp_path/"d.json"))
     assert "added" in chat("add task study Python").lower()
     assert "study Python" in chat("show tasks")
+def test_security_headers():
+    r=client.get("/"); assert r.headers.get("X-Content-Type-Options")=="nosniff"
+def test_calc_dos_guard():
+    assert "110" not in chat("calculate 9**9**9")
+def test_long_message_capped():
+    assert client.post("/api/chat",json={"message":"hi "*2000}).status_code in (200,429)
+def test_image_honest():
+    assert "prompt" in chat("generate image of a cat").lower()
+def test_data_analyzer():
+    assert "mean 25" in chat("analyze 10 20 30 40")

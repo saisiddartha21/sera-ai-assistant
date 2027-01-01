@@ -1,5 +1,6 @@
 document.querySelectorAll('.logo-img').forEach(i=>i.src=window.SERA_LOGO);
 const chat=document.getElementById('chat'),input=document.getElementById('input');
+let clientId=localStorage.getItem('seraClient');if(!clientId){clientId='c'+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('seraClient',clientId)}
 let history=JSON.parse(localStorage.getItem('seraHistory')||'[]'),voiceOn=false,lastUser='';
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const md=s=>esc(s).replace(/```(\w*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
@@ -37,7 +38,7 @@ async function send(message,regen){
  for(let a=0;a<3;a++){
   try{
    const ctrl=new AbortController();setTimeout(()=>ctrl.abort(),45000);
-   const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,history:history.slice(-8)}),signal:ctrl.signal});
+   const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,history:history.slice(-8),client:clientId}),signal:ctrl.signal});
    const d=await r.json();t.remove();const reply=d.reply||'Reply raledu bro, malli try chey.';
    add(reply,'bot');history.push({role:'assistant',content:reply});
    localStorage.setItem('seraHistory',JSON.stringify(history.slice(-30)));renderRecent();

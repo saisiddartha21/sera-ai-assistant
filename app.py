@@ -3,11 +3,26 @@ Local brain (greetings, Tanglish, coding, GK, math, tasks/notes) +
 optional free LLM (Pollinations, no key, timeout+fallback) +
 optional OPENAI_API_KEY for full LLM power. Honest: free API can rate-limit.
 """
-import ast, json, operator, os, random, re, urllib.request, urllib.parse
+import ast, json, operator, os, random, re, time, urllib.request, urllib.parse
+from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"]=64*1024
+_hits=defaultdict(deque)
+def rate_ok(ip,limit=30,window=60):
+    now=time.time(); q=_hits[ip]
+    while q and q[0]<now-window: q.popleft()
+    if len(q)>=limit: return False
+    q.append(now); return True
+@app.after_request
+def headers(r):
+    r.headers["X-Content-Type-Options"]="nosniff"; r.headers["X-Frame-Options"]="DENY"
+    r.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
+    r.headers["Permissions-Policy"]="microphone=(self), camera=(), geolocation=()"
+    r.headers["Content-Security-Policy"]="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'"
+    return r
 DATA_FILE = os.path.join(os.path.dirname(__file__), "data.json")
 IST = timezone(timedelta(hours=5, minutes=30))
 JOKES=["Why do programmers prefer dark mode? Because light attracts bugs! 😄","Why did the developer go broke? He used up all his cache.","There are only 10 types of people: those who understand binary and those who don't."]
@@ -56,7 +71,12 @@ def safe_calc(expr):
     def ev(n):
         if isinstance(n,ast.Expression): return ev(n.body)
         if isinstance(n,ast.Constant) and isinstance(n.value,(int,float)): return n.value
-        if isinstance(n,ast.BinOp) and type(n.op) in OPS: return OPS[type(n.op)](ev(n.left),ev(n.right))
+        if isinstance(n,ast.BinOp) and type(n.op) in OPS:
+            a,b=ev(n.left),ev(n.right)
+            if isinstance(n.op,ast.Pow) and (abs(b)>12 or abs(a)>10**6): raise ValueError("too large")
+            r=OPS[type(n.op)](a,b)
+            if abs(r)>10**15: raise ValueError("too large")
+            return r
         if isinstance(n,ast.UnaryOp) and isinstance(n.op,ast.USub): return -ev(n.operand)
         raise ValueError
     return ev(ast.parse(expr,mode="eval"))
@@ -85,8 +105,9 @@ def llm_reply(message,history):
     except Exception:
         return None
 
-def reply(message,history=None):
-    raw=message.strip(); msg=" "+raw.lower().strip(" .!?")+" "; data=load_data()
+def reply(message,history=None,client="default"):
+    client=re.sub(r"[^A-Za-z0-9_-]","",str(client))[:64] or "default"
+    raw=message.strip(); msg=" "+raw.lower().strip(" .!?")+" "; _all=load_data(); data=_all.setdefault(client,{"tasks":[],"notes":[]}) if "tasks" not in _all else _all
     tanglish=any(w in msg for w in [" bro"," chey"," enti"," ela "," unnav"," cheppu"," kavali"," avna"," sare"])
     if re.fullmatch(r"\s*(hi+|hello+|hey+|namaste|hii+|yo|hola)[\s!.]*",raw,re.I):
         return "Hi Siddhu! 👋 Nenu **SERA AI**. Em kavali bro? Coding, doubts, tasks — anything adugu!" if tanglish or True else "Hi!"
@@ -109,15 +130,15 @@ def reply(message,history=None):
         except Exception: pass
     m=re.match(r"(?i)(?:add task|remind me to|task)\s+(.+)",raw)
     if m:
-        data["tasks"].append({"text":m.group(1).strip(),"done":False}); save_data(data)
+        data["tasks"].append({"text":m.group(1).strip(),"done":False}); save_data(_all)
         return f"✅ Task added: **{m.group(1).strip()}** ({len(data['tasks'])} total)"
     if "show tasks" in msg or msg.strip()=="tasks":
         return "\n".join(f"{i+1}. {'✅' if t['done'] else '⬜'} {t['text']}" for i,t in enumerate(data["tasks"])) or "Tasks levu bro. `add task study Python` ani cheppu."
     m=re.match(r"done\s+(\d+)",msg.strip())
     if m and 1<=int(m.group(1))<=len(data["tasks"]):
-        data["tasks"][int(m.group(1))-1]["done"]=True; save_data(data); return "✅ Done ga mark chesa. Great job bro!"
+        data["tasks"][int(m.group(1))-1]["done"]=True; save_data(_all); return "✅ Done ga mark chesa. Great job bro!"
     m=re.match(r"(?i)note\s+(.+)",raw)
-    if m: data["notes"].append(m.group(1).strip()); save_data(data); return "📝 Note save chesa bro."
+    if m: data["notes"].append(m.group(1).strip()); save_data(_all); return "📝 Note save chesa bro."
     if "show notes" in msg: return "\n".join(f"- {n}" for n in data["notes"]) or "Notes levu."
     if "joke" in msg: return random.choice(JOKES)
     if any(p in msg for p in ["motivat","quote","sad","bored"]): return random.choice(QUOTES)+" Nuvvu cheyagalav bro! 💜"
@@ -127,6 +148,16 @@ def reply(message,history=None):
     if "resume" in msg: return "**Resume tips:** 1 page, role ki tailored headline, projects with GitHub links, skills JD match, measurable results, simple white structure. Siddartha v6 style best!"
     if "interview" in msg: return "**Interview prep:** Python basics, SQL queries, 1 project deep ga explain chey, DSA easy problems, 'Tell me about yourself' 1 minute practice chey bro."
     if "study plan" in msg or "learn python" in msg: return "**7-day Python plan:** Day1 variables/loops, Day2 functions, Day3 lists/dicts, Day4 file handling, Day5 Pandas, Day6 Flask API, Day7 mini project. Daily 1 hour chalu bro!"
+    if any(p in msg for p in ["generate image","image generator","create image","draw "]):
+        return "🎨 Image generation inka connect cheyaledu bro — honest ga. Ippudu nenu image **prompt** rayagalanu: subject + style + lighting + colors detail ga cheppu, prompt istha. Real image API add chesthe ee card direct ga generate chesthundi."
+    if "analyze" in msg or "data analysis" in msg:
+        nums=[float(x) for x in re.findall(r"-?\d+(?:\.\d+)?",raw)]
+        if len(nums)>=2:
+            import statistics as st
+            return f"📊 **Data analysis:** count {len(nums)}, sum {sum(nums):g}, mean {st.mean(nums):.2f}, median {st.median(nums):g}, min {min(nums):g}, max {max(nums):g}. Inka numbers pampu, insights istha!"
+        return "📊 Numbers pampu bro, example: `analyze 10 20 30 40` — mean, median, min, max istha. Pandas tho pedda data ki CSV upload inka ledu."
+    if any(p in msg for p in ["linkedin post","write a post","content writ","write caption"]):
+        return "✍️ **LinkedIn post draft:**\n\nExcited to share **SERA AI** 💜 — my AI assistant built with Python & Flask. It chats in Tanglish, helps with coding, tasks and voice input.\n\nBuilt by Marripelli Sai Siddartha. Feedback welcome!\n\n#AI #Python #Flask #BuildInPublic"
     for k,v in CODE_TEMPLATES.items():
         if k in msg and any(w in msg for w in ["code","program","write","python","sql","example","chey"]): return f"Idigo bro **{k}** code:\n{v}"
     for k,v in sorted(KNOWLEDGE.items(),key=lambda x:-len(x[0])):
@@ -140,14 +171,18 @@ def reply(message,history=None):
 def index(): return render_template("index.html")
 @app.route("/api/chat",methods=["POST"])
 def chat():
-    p=request.get_json(silent=True) or {}; message=str(p.get("message","")).strip()
+    if not rate_ok(request.headers.get("X-Forwarded-For",request.remote_addr or "?").split(",")[0].strip()):
+        return jsonify({"reply":"Slow ga bro 😅 Konchem wait chesi malli try chey."}),429
+    p=request.get_json(silent=True) or {}; message=str(p.get("message","")).strip()[:2000]
     if not message: return jsonify({"reply":"Message type chey bro 😊"}),400
     hist=p.get("history") if isinstance(p.get("history"),list) else []
     hist=[{"role":h.get("role"),"content":str(h.get("content",""))[:1000]} for h in hist if isinstance(h,dict) and h.get("role") in ("user","assistant")]
-    return jsonify({"reply":reply(message,hist)})
+    return jsonify({"reply":reply(message,hist,p.get("client","default"))})
 @app.route("/api/tasks")
-def tasks(): return jsonify(load_data()["tasks"])
+def tasks():
+    c=re.sub(r"[^A-Za-z0-9_-]","",request.args.get("client","default"))[:64] or "default"
+    d=load_data(); return jsonify((d.get(c) or {}).get("tasks",[]) if "tasks" not in d else d["tasks"])
 @app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"2.0"})
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"2.1"})
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)))
