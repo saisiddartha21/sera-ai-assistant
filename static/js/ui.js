@@ -1,0 +1,2 @@
+// v3.5 hamburger failsafe (delegation, works even if earlier code errors in future)
+document.addEventListener('click',e=>{const h=e.target.closest&&e.target.closest('#hamburger');if(!h)return;const d=document.getElementById('drawer'),sc=document.getElementById('scrim');if(!d)return;const willOpen=!d.classList.contains('open');d.classList.toggle('open',willOpen);if(sc)sc.hidden=!willOpen;h.setAttribute('aria-expanded',String(willOpen));},true);

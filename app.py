@@ -11,7 +11,11 @@ from datetime import datetime, timezone, timedelta
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"]=5*1024*1024+65536
+from sera.config import MAX_CONTENT_LENGTH as _MCL, is_production as _is_prod
+from sera.utils.security import apply_security_headers as _apply_headers, safe_calc as _safe_calc_pkg
+app.config["MAX_CONTENT_LENGTH"]=_MCL
+app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=_is_prod())
 _hits=defaultdict(deque)
 _usage={"chats":0}
 def rate_ok(ip,limit=30,window=60):
@@ -20,12 +24,7 @@ def rate_ok(ip,limit=30,window=60):
     if len(q)>=limit: return False
     q.append(now); return True
 @app.after_request
-def headers(r):
-    r.headers["X-Content-Type-Options"]="nosniff"; r.headers["X-Frame-Options"]="DENY"
-    r.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
-    r.headers["Permissions-Policy"]="microphone=(self), camera=(), geolocation=()"
-    r.headers["Content-Security-Policy"]="default-src 'self'; img-src 'self' data: https://image.pollinations.ai; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'"
-    return r
+def headers(r): return _apply_headers(r)
 DATA_FILE = os.path.join(os.path.dirname(__file__), "data.json")
 IST = timezone(timedelta(hours=5, minutes=30))
 JOKES=["Why do programmers prefer dark mode? Because light attracts bugs! 😄","Why did the developer go broke? He used up all his cache.","There are only 10 types of people: those who understand binary and those who don't."]
@@ -69,20 +68,7 @@ def save_data(d):
     try:
         with open(DATA_FILE,"w",encoding="utf-8") as f: json.dump(d,f,indent=2)
     except OSError: pass
-OPS={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,ast.Pow:operator.pow,ast.Mod:operator.mod,ast.FloorDiv:operator.floordiv}
-def safe_calc(expr):
-    def ev(n):
-        if isinstance(n,ast.Expression): return ev(n.body)
-        if isinstance(n,ast.Constant) and isinstance(n.value,(int,float)): return n.value
-        if isinstance(n,ast.BinOp) and type(n.op) in OPS:
-            a,b=ev(n.left),ev(n.right)
-            if isinstance(n.op,ast.Pow) and (abs(b)>12 or abs(a)>10**6): raise ValueError("too large")
-            r=OPS[type(n.op)](a,b)
-            if abs(r)>10**15: raise ValueError("too large")
-            return r
-        if isinstance(n,ast.UnaryOp) and isinstance(n.op,ast.USub): return -ev(n.operand)
-        raise ValueError
-    return ev(ast.parse(expr,mode="eval"))
+def safe_calc(expr): return _safe_calc_pkg(expr)
 
 _llm_cache={}
 SERA_PERSONALITY=("You are SERA AI, a smart, friendly personal AI assistant created by Marripelli Sai Siddartha. "
@@ -315,7 +301,7 @@ def tasks():
 @app.route("/api/usage")
 def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"gemini" if os.environ.get("GEMINI_API_KEY") else "free-fallback","gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 @app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.4","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.6","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 try:
     from sera_v3 import register as _register_v3
     _register_v3(app, reply, rate_ok, stream_reply)
