@@ -1,7 +1,8 @@
 """SERA v3: DB, auth, uploads, research, SSE, projects/library/usage.
 SQLite locally; PostgreSQL when DATABASE_URL set (Render). Secrets server-side only.
 """
-import hashlib, html, io, json, logging, os, re, secrets, struct, time, urllib.parse, urllib.request, zipfile
+import hashlib, html, io, json, logging, os, re, secrets, smtplib, ssl, struct, time, urllib.parse, urllib.request, zipfile
+from email.message import EmailMessage
 import xml.etree.ElementTree as ET
 log=logging.getLogger("sera")
 from datetime import datetime, timezone, timedelta
@@ -304,6 +305,27 @@ def get_history(conv_id,limit=12):
     hist+=[{"role":m.role,"content":m.content} for m in recent]
     return hist
 
+
+_DUMMY_HASH=generate_password_hash("sera-dummy-password-for-timing")
+def send_reset_email(to_addr, token):
+    """Env-based SMTP (free providers: Brevo/Resend/Gmail app password).
+    Returns True if sent, False if not configured/failed. Token never logged."""
+    host=os.environ.get("SMTP_HOST","").strip(); user=os.environ.get("SMTP_USER","").strip()
+    pw=os.environ.get("SMTP_PASS",""); sender=os.environ.get("SMTP_FROM","").strip() or user
+    if not host or not sender: return False
+    base=os.environ.get("APP_BASE_URL","https://sera-ai-assistant.onrender.com").rstrip("/")
+    msg=EmailMessage(); msg["Subject"]="SERA AI password reset"; msg["From"]=sender; msg["To"]=to_addr
+    msg.set_content(f"Hi,\n\nSERA AI password reset cheyadaniki ee token use chey (1 hour valid, okkasari matrame):\n\n{token}\n\n{base} open chesi Login -> Forgot password -> token paste chey.\nNuvvu request cheyakapothe ignore chey.\n\n- SERA AI")
+    try:
+        port=int(os.environ.get("SMTP_PORT","587"))
+        with smtplib.SMTP(host,port,timeout=15) as s:
+            s.starttls(context=ssl.create_default_context())
+            if user: s.login(user,pw)
+            s.send_message(msg)
+        return True
+    except Exception:
+        log.warning("reset email send failed"); return False
+
 def register(app, reply_fn, rate_ok, stream_fn=None):
     app.secret_key=os.environ.get("SECRET_KEY") or os.environ.get("AUTH_SECRET") or "sera-dev-only-change-me"
     app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",
@@ -322,7 +344,7 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         p=request.get_json(silent=True) or {}
         email=str(p.get("email","")).strip().lower(); pw=str(p.get("password","")); name=str(p.get("name","")).strip()[:120]
         if len(name)<2: return jsonify({"error":"Name kavali (min 2 chars)"}),400
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$",email) or len(pw)<8:
+        if len(email)>255 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$",email) or not 8<=len(pw)<=128:
             return jsonify({"error":"Valid email + password min 8 chars kavali"}),400
         if "confirm_password" in p and str(p.get("confirm_password",""))!=pw:
             return jsonify({"error":"Passwords match avvatledu"}),400
@@ -339,8 +361,8 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         p=request.get_json(silent=True) or {}
         if not str(p.get("email","")).strip() or not str(p.get("password","")):
             return jsonify({"error":"Email + password kavali"}),400
-        u=db().query(User).filter_by(email=str(p.get("email","")).strip().lower()).first()
-        if not u or not check_password_hash(u.pw,str(p.get("password",""))):
+        u=db().query(User).filter_by(email=str(p.get("email","")).strip().lower()[:255]).first()
+        if not check_password_hash(u.pw if u else _DUMMY_HASH,str(p.get("password",""))[:128]) or not u:
             return jsonify({"error":"Invalid email/password"}),401
         session.clear(); session.permanent=True; session["uid"]=u.id
         return jsonify({"ok":True,"user":{"name":u.name,"email":u.email,"plan":u.plan}})
@@ -373,8 +395,9 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
             tok=secrets.token_urlsafe(24)
             u.reset_hash=hashlib.sha256(tok.encode()).hexdigest()
             u.reset_exp=now()+timedelta(hours=1); s.commit()
+            send_reset_email(u.email,tok)
             if os.environ.get("SERA_DEV"): return jsonify({"ok":True,"dev_token":tok})
-        return jsonify({"ok":True,"message":"Account unte reset instructions vastayi. (Email provider inka configure cheyaledu.)"})
+        return jsonify({"ok":True,"message":"Account unte reset token email ki vastundi (1 hour valid)."})
     @app.route("/api/auth/reset",methods=["POST"])
     def reset():
         if (e:=need_csrf()): return e

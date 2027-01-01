@@ -27,3 +27,12 @@ pg_restore -d "$SCRATCH_DATABASE_URL" sera-backup-YYYY-MM-DD.dump
 - New schema change flow: edit models -> `alembic revision --autogenerate`
   -> review file -> test upgrade/downgrade on dev -> backup prod ->
   `DATABASE_URL=<prod> alembic upgrade head` -> verify /api/health.
+
+## Phase 5.6 readiness check (1 Jan 2027)
+- Alembic initial revision + dev upgrade/downgrade verified (Phase 2.5).
+- render.yaml declares sera-db (free) + DATABASE_URL fromDatabase.
+- NOT yet done (owner action, before 31 Jan 2027): first pg_dump backup,
+  restore test into scratch DB, then choose upgrade vs new free Postgres
+  (Neon/Supabase/Render) and migrate. No automated backup exists on the
+  free plan — data loss risk if expiry passes without action.
+- Reminder cadence: backup weekly from now; decide provider by 20 Jan 2027.

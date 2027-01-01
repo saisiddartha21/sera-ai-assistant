@@ -168,13 +168,21 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
  bar.innerHTML='<button id="v3Auth">👤 Login</button><button id="v3Stop">⏹ Stop</button><button id="v3Edit">✏️ Edit last</button><button id="v3Usage">📊 Usage</button><button id="v3Lib">🗂 Library</button>';
  actionPanel.appendChild(bar);
  const modal=document.createElement('div');modal.className='authmodal';modal.hidden=true;
- modal.innerHTML='<div class="authcard"><h2>SERA AI</h2><input id="aName" placeholder="Name (signup)" autocomplete="name"><input id="aEmail" type="email" placeholder="Email" autocomplete="email"><input id="aPw" type="password" placeholder="Password (min 8)" autocomplete="current-password"><input id="aPw2" type="password" placeholder="Confirm password (signup)" autocomplete="new-password"><button id="aShow" type="button">👁 Show password</button><div class="authrow"><button id="aLogin">Login</button><button id="aSignup">Sign up</button><button id="aClose">Close</button></div><button id="aForgot" type="button">Forgot password?</button><input id="aToken" placeholder="Reset token (email nunchi)"><input id="aNewPw" type="password" placeholder="New password (min 8)"><button id="aReset" type="button">Reset password</button><p id="aMsg"></p></div>';
+ modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','SERA AI login');
+ modal.innerHTML='<div class="authcard"><div class="authhead"><h2>SERA AI</h2><button id="aClose" type="button" aria-label="Close">✕</button></div><p class="authsub">Welcome! Login chey, nee chats save avthayi.</p><div class="authtabs" role="tablist"><button id="tabLogin" type="button" class="on">Login</button><button id="tabSignup" type="button">Sign up</button></div><label id="aNameWrap" hidden>Full name<input id="aName" placeholder="Nee peru" autocomplete="name"></label><label>Email<input id="aEmail" type="email" placeholder="you@example.com" autocomplete="email" inputmode="email"></label><label>Password<input id="aPw" type="password" placeholder="Min 8 characters" autocomplete="current-password"></label><label id="aPw2Wrap" hidden>Confirm password<input id="aPw2" type="password" placeholder="Malli type chey" autocomplete="new-password"></label><button id="aShow" type="button" class="authlink">👁 Show password</button><button id="aSubmit" type="button" class="authprimary">Login</button><button id="aForgot" type="button" class="authlink">Forgot password?</button><div id="aResetBox" hidden><label>Reset token (email nunchi)<input id="aToken" autocomplete="one-time-code"></label><label>New password<input id="aNewPw" type="password" placeholder="Min 8 characters" autocomplete="new-password"></label><button id="aReset" type="button" class="authprimary">Reset password</button></div><p id="aMsg" role="alert" aria-live="polite"></p></div>';
  document.body.appendChild(modal);
  const msg=t=>modal.querySelector('#aMsg').textContent=t;
  bar.querySelector('#v3Auth').onclick=async()=>{const me=await (await fetch('/api/auth/me')).json();
   if(me.user){if(confirm('Logout '+me.user.email+'?')){await api('/api/auth/logout',{method:'POST'});clearPersonalLocal();applyAuth(null);location.reload()}}
-  else modal.hidden=false};
+  else{modal.hidden=false;setTimeout(()=>modal.querySelector('#aEmail').focus(),50)}};
+ let authMode='login';
+ const setMode=m=>{authMode=m;const su=m==='signup';modal.querySelector('#aNameWrap').hidden=!su;modal.querySelector('#aPw2Wrap').hidden=!su;modal.querySelector('#tabLogin').classList.toggle('on',!su);modal.querySelector('#tabSignup').classList.toggle('on',su);modal.querySelector('#aSubmit').textContent=su?'Create account':'Login';modal.querySelector('#aPw').autocomplete=su?'new-password':'current-password';msg('')};
+ modal.querySelector('#tabLogin').onclick=()=>setMode('login');
+ modal.querySelector('#tabSignup').onclick=()=>setMode('signup');
  modal.querySelector('#aClose').onclick=()=>modal.hidden=true;
+ modal.addEventListener('click',e=>{if(e.target===modal)modal.hidden=true});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.hidden)modal.hidden=true});
+ modal.querySelector('#aForgot').addEventListener('click',()=>{modal.querySelector('#aResetBox').hidden=false});
  modal.querySelector('#aShow').onclick=e=>{const pw=modal.querySelector('#aPw'),pw2=modal.querySelector('#aPw2');
   const show=pw.type==='password';pw.type=pw2.type=show?'text':'password';e.target.textContent=show?'🙈 Hide password':'👁 Show password'};
  modal.querySelector('#aForgot').onclick=async()=>{const email=modal.querySelector('#aEmail').value.trim();
@@ -190,11 +198,12 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
   if(password.length<8){msg('Password min 8 chars kavali');return}
   if(path.includes('signup')){if(name.length<2){msg('Name kavali');return}
    if(modal.querySelector('#aPw2').value!==password){msg('Passwords match avvatledu');return}}
-  await getCsrf();const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},
+  const btn=modal.querySelector('#aSubmit');btn.disabled=true;btn.textContent='Please wait…';
+  try{await getCsrf();const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({name,email,password,confirm_password:modal.querySelector('#aPw2').value})});
   const d=await r.json();if(r.ok){clearPersonalLocal();msg('Welcome 💜');setTimeout(()=>location.reload(),600)}else msg(d.error||'Failed')}
- modal.querySelector('#aLogin').onclick=()=>auth('/api/auth/login');
- modal.querySelector('#aSignup').onclick=()=>auth('/api/auth/signup');
+  catch(e){msg('Network error. Malli try chey.')}finally{btn.disabled=false;btn.textContent=authMode==='signup'?'Create account':'Login'}}
+ modal.querySelector('#aSubmit').onclick=()=>auth(authMode==='signup'?'/api/auth/signup':'/api/auth/login');
  bar.querySelector('#v3Stop').onclick=()=>{window._sendCtrl?.abort();abortCtrl?.abort();speechSynthesis?.cancel()};
  bar.querySelector('#v3Edit').onclick=()=>{if(lastUser){show('chat');input.value=lastUser;input.focus()}};
  bar.querySelector('#v3Usage').onclick=async()=>{const d=await (await fetch('/api/usage/detail')).json();show('chat');add('📊 **Usage** plan: '+d.plan+'\n'+JSON.stringify(d.usage),'bot')};
