@@ -1,3 +1,5 @@
+// v3.5 hamburger failsafe (delegation, works even if earlier code errors in future)
+document.addEventListener('click',e=>{const h=e.target.closest&&e.target.closest('#hamburger');if(!h)return;const d=document.getElementById('drawer'),sc=document.getElementById('scrim');if(!d)return;const willOpen=!d.classList.contains('open');d.classList.toggle('open',willOpen);if(sc)sc.hidden=!willOpen;h.setAttribute('aria-expanded',String(willOpen));},true);
 document.querySelectorAll('.logo-img').forEach(i=>i.src=window.SERA_LOGO);
 const chat=document.getElementById('chat'),input=document.getElementById('input');
 let clientId=localStorage.getItem('seraClient');if(!clientId){clientId='c'+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('seraClient',clientId)}
@@ -83,7 +85,7 @@ document.querySelectorAll('[data-msg]').forEach(b=>b.addEventListener('click',()
 document.getElementById('newChat').onclick=()=>{history=[];window.currentConv=null;localStorage.removeItem('seraConv');localStorage.removeItem('seraHistory');chat.innerHTML='';welcome();renderRecent();show('chat')};
 document.getElementById('historyBtn').onclick=()=>show('home','recent');
 document.getElementById('settingsBtn').onclick=()=>send('help');
-document.getElementById('profileBtn').onclick=()=>send('Who are you?');
+const _pb=document.getElementById('profileBtn');if(_pb)_pb.onclick=()=>send('Who are you?');
 document.getElementById('voiceToggle').onclick=e=>{voiceOn=!voiceOn;e.target.textContent=voiceOn?'🔊':'🔇';if(!voiceOn)speechSynthesis.cancel()};
 /* upload handled v3 */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -211,7 +213,6 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
  const drawer=document.getElementById('drawer'),scrim=document.getElementById('scrim'),ham=document.getElementById('hamburger');
  const open=()=>{drawer.classList.add('open');scrim.hidden=false;ham.setAttribute('aria-expanded','true')};
  const close=()=>{drawer.classList.remove('open');scrim.hidden=true;ham.setAttribute('aria-expanded','false')};
- ham?.addEventListener('click',open);
  document.getElementById('drawerClose')?.addEventListener('click',close);
  scrim?.addEventListener('click',close);
  document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
@@ -291,3 +292,4 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
   if(b.textContent.includes('Library'))b.addEventListener('click',()=>setTimeout(()=>clickId('v3Lib'),60));
  });
 })();
+
