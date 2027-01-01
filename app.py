@@ -132,14 +132,14 @@ def gemini_vision(raw,mime,question=""):
         from google.genai import types
         prompt=(question.strip()[:500] or "Describe this image in detail. Transcribe ALL visible text exactly (OCR). Mention objects, people (no identity guessing), colours, layout, and any numbers/dates. If it is a screenshot/document, summarise its content and key points.")
         r=_gemini_client().models.generate_content(model=gemini_model(),
-            contents=[prompt,types.Part.from_bytes(data=raw,mime_type=mime)],
+            contents=[{"role":"user","parts":[types.Part.from_text(text=prompt),types.Part.from_bytes(data=raw,mime_type=mime)]}],
             config=types.GenerateContentConfig(system_instruction=SERA_PERSONALITY,temperature=0.4,max_output_tokens=int(os.environ.get("GEMINI_MAX_TOKENS","2048"))))
         txt=(getattr(r,"text","") or "").strip()
         if txt: _last_gemini_error=None; return txt[:8000]
         _last_gemini_error="empty"
     except Exception as e:
         _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
-        log.warning("gemini vision failed: %s %s",type(e).__name__,str(e)[:200])
+        log.warning("gemini vision failed: %s %s",type(e).__name__,str(e)[:200]); globals().__setitem__("_last_gemini_error",type(e).__name__+": "+str(e)[:160])
     return None
 def _post_json(url,payload,headers=None,timeout=20):
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})})
