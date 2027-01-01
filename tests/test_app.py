@@ -6,8 +6,8 @@ client = sera.app.test_client()
 def chat(m): return client.post("/api/chat", json={"message": m}).get_json()["reply"]
 def test_health(): assert client.get("/api/health").get_json()["status"]=="ok"
 def test_home(): assert b"SERA AI" in client.get("/").data
-def test_hi(): assert "SERA" in chat("hi")
-def test_who(): assert "Siddartha" in chat("who are you")
+def test_hi(): assert chat("hi")=="Hi! How can I help you today?"
+def test_who(): assert chat("who are you")=="I'm SERA AI, your personal AI assistant, developed by Saisiddartha."
 def test_code(): assert "fibonacci" in chat("python code for fibonacci").lower()
 def test_calc(): assert "110" in chat("calculate 25*4+10")
 def test_gk(): assert "New Delhi" in chat("capital of india")

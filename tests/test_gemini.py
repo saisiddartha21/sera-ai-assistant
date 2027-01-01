@@ -50,12 +50,12 @@ def test_no_key_fallback_health(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     c = sera.app.test_client()
     d = c.get("/api/health").get_json()
-    assert d["gemini"] is False and d["version"] in ("3.1","3.7","3.9","4.1")
+    assert d["gemini"] is False and d["version"] in ("3.1","3.7","3.9","4.1","4.2")
 
 def test_rename_search_delete_conversation():
     c = sera.app.test_client()
     csrf = c.get("/api/csrf").get_json()["csrf"]
-    r = c.post("/api/chat", json={"message": "hi", "history": []})
+    r = c.post("/api/chat", json={"message": "hi zqxunique", "history": []}, headers={"X-Forwarded-For":"10.8.0.1"})
     cid = r.get_json()["conversation_id"]
     assert cid
     h = {"X-CSRF-Token": csrf}
@@ -63,7 +63,7 @@ def test_rename_search_delete_conversation():
     rows = c.get("/api/conversations?q=Gemini").get_json()
     assert any(x["id"] == cid and x["title"] == "Gemini chat" for x in rows)
     # search by message content
-    rows2 = c.get("/api/conversations?q=Siddhu").get_json()
+    rows2 = c.get("/api/conversations?q=zqxunique").get_json()
     assert any(x["id"] == cid for x in rows2)
     assert c.delete(f"/api/conversations/{cid}", headers=h).status_code == 200
     assert c.get(f"/api/conversations/{cid}").status_code == 404

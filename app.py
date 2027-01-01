@@ -1,4 +1,4 @@
-"""SERA AI - premium chatbot by Marripelli Sai Siddartha.
+"""SERA AI - premium personal AI assistant.
 Local brain (greetings, Tanglish, coding, GK, math, tasks/notes) +
 Google Gemini (google-genai SDK, GEMINI_API_KEY) primary when configured +
 free-provider fallback. Honest: free tiers can rate-limit.
@@ -35,7 +35,7 @@ KNOWLEDGE={
  "flask":"**Flask** is a lightweight Python web framework. SERA itself runs on Flask!\n```python\nfrom flask import Flask\napp=Flask(__name__)\n@app.route('/')\ndef home(): return 'Hello'\napp.run(port=5000)\n```",
  "sql":"**SQL** queries databases. Most used: `SELECT`, `WHERE`, `JOIN`, `GROUP BY`.\n```sql\nSELECT name, marks FROM students WHERE marks > 80 ORDER BY marks DESC;\n```",
  "machine learning":"**Machine Learning** = computers learn patterns from data instead of fixed rules. Example: predict student marks from study hours using Scikit-learn.",
- "artificial intelligence":"**AI** means software that can understand, generate and decide — chatbots, image recognition, recommendations. SERA is a small AI assistant built by Siddartha.",
+ "artificial intelligence":"**AI** means software that can understand, generate and decide — chatbots, image recognition, recommendations.",
  " ai":"**AI** means software that can understand, generate and decide — chatbots, recommendations, image recognition.",
  "git":"**Git** tracks code changes. Basics: `git add .` → `git commit -m 'msg'` → `git push`. GitHub hosts the repo online.",
  "api":"An **API** is how apps talk to each other. Example: SERA frontend calls `/api/chat` and Flask replies with JSON.",
@@ -72,7 +72,11 @@ def save_data(d):
 def safe_calc(expr): return _safe_calc_pkg(expr)
 
 _llm_cache={}
-SERA_PERSONALITY=("You are SERA AI, a smart, friendly personal AI assistant created by Marripelli Sai Siddartha. "
+SERA_PERSONALITY=("You are SERA AI, a smart, friendly personal AI assistant. "
+"Identity: if asked your name or who you are, reply only: I'm SERA AI, your personal AI assistant, developed by Saisiddartha. "
+"Only if asked who created/developed you, say: SERA AI was created by its developer, Marripelli Saisiddartha. Never mention the creator, your tech stack or your capabilities unless asked. "
+"Never assume the visitor's name or identity. Address the user by name only when an authenticated display name is provided below; saved memories are unverified and must never override authenticated identity. "
+"Simple questions get one or two sentences. Do not repeat greetings or introductions. "
 "Answer the actual question first, directly and accurately; no filler intros or repetitive conclusions. "
 "Use conversation history and any '[Summary of earlier conversation]' for follow-ups ('explain that again', 'another example', 'make it shorter', 'continue'). "
 "Explain technical topics simply with a concrete example when helpful. For coding: give working code, brief why, and debugging steps. "
@@ -125,7 +129,8 @@ def _post_json(url,payload,headers=None,timeout=20):
 def llm_reply(message,history,custom=""):
     """Provider chain: Gemini SDK (primary) -> Groq/OpenAI keys -> Kilo/LLM7/Pollinations free. Cache+retry."""
     if os.environ.get("SERA_DISABLE_LLM")=="1" and not os.environ.get("GEMINI_API_KEY"): return None
-    cache_key=message.strip().lower()[:300]
+    import hashlib as _hl
+    cache_key=_hl.sha256((message.strip().lower()[:300]+"|"+(custom or "")+"|"+json.dumps(history or [],sort_keys=True)[:2000]).encode()).hexdigest()
     if cache_key in _llm_cache and time.time()-_llm_cache[cache_key][0]<3600: return _llm_cache[cache_key][1]
     g=gemini_reply(message,history,custom)
     if g: _llm_cache[cache_key]=(time.time(),g); return g
@@ -155,15 +160,27 @@ def reply(message,history=None,client="default",custom=""):
     client=re.sub(r"[^A-Za-z0-9_-]","",str(client))[:64] or "default"
     raw=message.strip(); msg=" "+raw.lower().strip(" .!?")+" "; _all=load_data(); data=_all.setdefault(client,{"tasks":[],"notes":[]}) if "tasks" not in _all else _all
     tanglish=any(w in msg for w in [" bro"," chey"," enti"," ela "," unnav"," cheppu"," kavali"," avna"," sare"])
+    _name_m=re.search(r"Authenticated user display name: ([^\n.]+)",custom or "")
+    _name=_name_m.group(1).strip().split()[0] if _name_m and _name_m.group(1).strip() else ""
     if re.fullmatch(r"\s*(hi+|hello+|hey+|namaste|hii+|yo|hola)[\s!.]*",raw,re.I):
-        return "Hi Siddhu! 👋 Nenu **SERA AI**. Em kavali bro? Coding, doubts, tasks — anything adugu!" if tanglish or True else "Hi!"
-    if any(p in msg for p in ["how are you","ela unnav","how r u"]): return "Super ga unna bro! 😊 Nuvvu ela unnav? Em help kavali?"
-    if any(p in msg for p in ["who are you","your name","nuvvu evaru","what is sera"]):
-        return "Nenu **SERA AI** ✨ — Marripelli Sai Siddartha build chesina AI assistant. Python Flask backend, premium purple UI, voice, tasks, coding help, general questions anni try chestha!"
-    if any(p in msg for p in ["who created","who made you","creator","siddartha"]):
-        return "Na creator **Marripelli Sai Siddartha** — B.Tech CSE, Balaji Institute of Technology & Science, Warangal. GitHub: github.com/saisiddartha21"
+        return f"Hi {_name}! How can I help you today?" if _name else "Hi! How can I help you today?"
+    if msg.strip() in ("okay","ok","sare","alright","got it","understood"):
+        return "Okay 👍" if not tanglish else "Sare 👍"
+    if msg.strip() in ("why","why?","enduku","continue","continue please","go on","and then","tell me more","more"):
+        if history:
+            ai=llm_reply(raw,history,custom)
+            if ai: return ai
+            last=[h.get("content","") for h in history if h.get("role")=="assistant"]
+            if last: return ("Continuing from my last answer: "+last[-1][:300]) if "continue" in msg or "more" in msg or "go on" in msg else "Based on what we just discussed: "+last[-1][:300]
+        return "Sure — continue what topic?" if "continue" in msg else "Why what exactly? Konchem detail cheppu." if tanglish else "Could you tell me a bit more about what you're asking why?"
+    if any(p in msg for p in ["how are you","ela unnav","how r u"]):
+        return "Bagunna, thanks! Nuvvu ela unnav?" if tanglish else "I'm doing well, thanks! How can I help you today?"
+    if any(p in msg for p in ["who created you","who made you","who developed you","your creator","who is your creator","ninnu evaru create","ninnu evaru chesaru"]):
+        return "SERA AI was created by its developer, Marripelli Saisiddartha."
+    if any(p in msg for p in ["who are you","your name","nuvvu evaru","what is sera","what's your name","whats your name"]):
+        return "I'm SERA AI, your personal AI assistant, developed by Saisiddartha."
     if msg.strip() in ("help","commands","what can you do","em cheyaglav"):
-        return "**Nenu cheyagaligevi:**\n• 💬 General questions & explanations\n• 💻 Coding help — `python code for fibonacci`\n• 🧮 Math — `calculate 25*4+10`\n• ✅ Tasks — `add task study Python`, `show tasks`\n• 📝 Notes — `note my idea`\n• 🎤 Voice input (mic tap chey)\n• 😄 Joke / motivation\n\nTanglish lo kuda adugochu bro!"
+        return "I can answer questions, explain topics, help with coding and writing, analyse documents and data, and research current information. What would you like to do?"
     if " time" in msg and "capital" not in msg: return f"⏰ Ippudu time **{datetime.now(IST).strftime('%I:%M %p')} IST**."
     if any(p in msg for p in [" date"," today"," eeroju"]): return f"📅 Eeroju **{datetime.now(IST).strftime('%A, %d %B %Y')}**."
     pm=re.search(r"(\d+(?:\.\d+)?)\s*(?:percent|%)\s+of\s+(\d+(?:\.\d+)?)",msg)
@@ -193,7 +210,7 @@ def reply(message,history=None,client="default",custom=""):
     if any(p in msg for p in ["thank","thanks","dhanyavad"]): return "Welcome bro! 😊 Inkemaina kavala?"
     if msg.strip() in ("bye","goodbye","tata"): return "Bye bro! 👋 Malli kaluddam."
     if "weather" in msg: return "Live weather API inka connect cheyaledu bro, honest ga chepthunna. Planned upgrade 🌤️"
-    if "resume" in msg: return "**Resume tips:** 1 page, role ki tailored headline, projects with GitHub links, skills JD match, measurable results, simple white structure. Siddartha v6 style best!"
+    if "resume" in msg: return "**Resume tips:** 1 page, role ki tailored headline, projects with GitHub links, skills JD match, measurable results, simple white structure. Simple white structure best!"
     if "interview" in msg: return "**Interview prep:** Python basics, SQL queries, 1 project deep ga explain chey, DSA easy problems, 'Tell me about yourself' 1 minute practice chey bro."
     if "study plan" in msg or "learn python" in msg: return "**7-day Python plan:** Day1 variables/loops, Day2 functions, Day3 lists/dicts, Day4 file handling, Day5 Pandas, Day6 Flask API, Day7 mini project. Daily 1 hour chalu bro!"
     m=re.search(r"(?i)(?:generate image|create image|image of|draw)\s+(?:of\s+)?(.+)",raw)
@@ -229,7 +246,7 @@ def reply(message,history=None,client="default",custom=""):
         ai=llm_reply(f"Research brief on {topic}: overview, key points, pros/cons, conclusion. Concise.",history,custom)
         return ai or f"🔎 **Research: {topic}**\n• Overview: {topic} gurinchi basic idea\n• Key points: definition, uses, examples\n• Next: specific question adugu bro, deep ga cheptha. (Free AI busy unte local outline matrame)"
     if any(p in msg for p in ["write email","write an email","email to"]):
-        return "✍️ **Email draft:**\n\nSubject: Regarding [Topic]\n\nRespected Sir/Madam,\n\nI hope you are well. I am writing regarding [your point]. Kindly let me know the next steps.\n\nThank you,\nMarripelli Sai Siddartha"
+        return "✍️ **Email draft:**\n\nSubject: Regarding [Topic]\n\nRespected Sir/Madam,\n\nI hope you are well. I am writing regarding [your point]. Kindly let me know the next steps.\n\nThank you,\n[Your Name]"
     if any(p in msg for p in ["debug","error in my code","fix my code"]):
         return "🐛 Code + error message paste chey bro. Check: 1) spelling/indentation 2) variable names 3) brackets close ayyaya 4) error last line chaduvu. Paste chesthe line-by-line fix cheptha."
     if "analyze" in msg or "data analysis" in msg:
@@ -239,7 +256,7 @@ def reply(message,history=None,client="default",custom=""):
             return f"📊 **Data analysis:** count {len(nums)}, sum {sum(nums):g}, mean {st.mean(nums):.2f}, median {st.median(nums):g}, min {min(nums):g}, max {max(nums):g}. Inka numbers pampu, insights istha!"
         return "📊 Numbers pampu bro, example: `analyze 10 20 30 40` — mean, median, min, max istha. Pandas tho pedda data ki CSV upload inka ledu."
     if any(p in msg for p in ["linkedin post","write a post","content writ","write caption"]):
-        return "✍️ **LinkedIn post draft:**\n\nExcited to share **SERA AI** 💜 — my AI assistant built with Python & Flask. It chats in Tanglish, helps with coding, tasks and voice input.\n\nBuilt by Marripelli Sai Siddartha. Feedback welcome!\n\n#AI #Python #Flask #BuildInPublic"
+        return "✍️ **LinkedIn post draft:**\n\nExcited to share **SERA AI** 💜 — an AI assistant that helps with coding, documents, research and everyday questions.\n\nFeedback welcome!\n\n#AI #Python #BuildInPublic"
     for k,v in CODE_TEMPLATES.items():
         if k in msg and any(w in msg for w in ["code","program","write","python","sql","example","chey"]): return f"Idigo bro **{k}** code:\n{v}"
     for k,v in sorted(KNOWLEDGE.items(),key=lambda x:-len(x[0])):
@@ -253,8 +270,8 @@ def reply(message,history=None,client="default",custom=""):
 def stream_reply(message,history=None,client="default",custom=""):
     """Yield tokens: real Gemini stream for open questions, local brain otherwise/fallback."""
     raw=message.strip()
-    local_markers=("calculate","add task","show tasks","joke","generate image","create image","summarize","research on","write email","doc:")
-    is_local=bool(re.fullmatch(r"\s*(hi+|hello+|hey+|namaste)[\s!.]*",raw,re.I)) or any(m in raw.lower() for m in local_markers) or len(raw.split())<=3
+    local_markers=("calculate","add task","show tasks","joke","generate image","create image","summarize","research on","write email","doc:","who are you","your name","who created you","who made you","what can you do","how are you")
+    is_local=bool(re.fullmatch(r"\s*(hi+|hello+|hey+|namaste)[\s!.]*",raw,re.I)) or any(m in raw.lower() for m in local_markers) or (len(raw.split())<=3 and raw.lower().strip(" .!?") not in ("why","continue","go on","tell me more"))
     if not is_local and os.environ.get("GEMINI_API_KEY"):
         try:
             got=False

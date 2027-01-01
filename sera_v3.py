@@ -95,7 +95,7 @@ def _ssrf_safe(url):
 
 def _fetch(url,timeout=8,limit=200000):
     if not _ssrf_safe(url): return ""
-    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/4.1"})
+    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/4.2"})
     with urllib.request.urlopen(req,timeout=timeout) as r:
         if "text" not in r.headers.get("Content-Type","text/html"): return ""
         return r.read(limit).decode("utf-8","ignore")
@@ -105,7 +105,7 @@ def search_sources(topic,limit=6):
     results=[]
     try:
         url="https://www.bing.com/search?format=rss&q="+urllib.parse.quote(topic)
-        req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/4.1"})
+        req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/4.2"})
         with urllib.request.urlopen(req,timeout=10) as r: page=r.read().decode("utf-8","ignore")
         for m in re.finditer(r"<item>(.*?)</item>",page,re.S):
             item=m.group(1)
@@ -119,7 +119,7 @@ def search_sources(topic,limit=6):
     if len(results)<limit:
         try:
             url="https://html.duckduckgo.com/html/?q="+urllib.parse.quote(topic)
-            req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/4.1"})
+            req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/4.2"})
             with urllib.request.urlopen(req,timeout=10) as r: page=r.read().decode("utf-8","ignore")
             for m in re.finditer(r'class="result__a" href="([^"]+)"[^>]*>(.*?)</a>',page):
                 href=html.unescape(m.group(1)); title=html.unescape(re.sub("<[^>]+>","",m.group(2))).strip()
@@ -308,7 +308,7 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
     app.secret_key=os.environ.get("SECRET_KEY") or os.environ.get("AUTH_SECRET") or "sera-dev-only-change-me"
     app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),
-                      PERMANENT_SESSION_LIFETIME=timedelta(days=14))
+                      PERMANENT_SESSION_LIFETIME=timedelta(days=7))  # session expiry: 7 days
     db_kind=init_db(app); app.config["SERA_DB"]=db_kind
 
     @app.route("/api/csrf")
@@ -321,12 +321,15 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         if not rate_ok("auth:"+(request.remote_addr or "?"),10,300): return jsonify({"error":"Too many attempts"}),429
         p=request.get_json(silent=True) or {}
         email=str(p.get("email","")).strip().lower(); pw=str(p.get("password","")); name=str(p.get("name","")).strip()[:120]
+        if len(name)<2: return jsonify({"error":"Name kavali (min 2 chars)"}),400
         if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$",email) or len(pw)<8:
             return jsonify({"error":"Valid email + password min 8 chars kavali"}),400
+        if "confirm_password" in p and str(p.get("confirm_password",""))!=pw:
+            return jsonify({"error":"Passwords match avvatledu"}),400
         s=db()
         if s.query(User).filter_by(email=email).first(): return jsonify({"error":"Email already registered. Login chey."}),409
         u=User(name=name,email=email,pw=generate_password_hash(pw)); s.add(u); s.commit()
-        session.permanent=True; session["uid"]=u.id
+        session.clear(); session.permanent=True; session["uid"]=u.id
         s.add(Notification(owner=f"user:{u.id}",text="Welcome to SERA AI 💜")); s.commit()
         return jsonify({"ok":True,"user":{"name":u.name,"email":u.email,"plan":u.plan}})
     @app.route("/api/auth/login",methods=["POST"])
@@ -334,20 +337,33 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         if (e:=need_csrf()): return e
         if not rate_ok("auth:"+(request.remote_addr or "?"),10,300): return jsonify({"error":"Too many attempts"}),429
         p=request.get_json(silent=True) or {}
+        if not str(p.get("email","")).strip() or not str(p.get("password","")):
+            return jsonify({"error":"Email + password kavali"}),400
         u=db().query(User).filter_by(email=str(p.get("email","")).strip().lower()).first()
         if not u or not check_password_hash(u.pw,str(p.get("password",""))):
             return jsonify({"error":"Invalid email/password"}),401
-        session.permanent=True; session["uid"]=u.id
+        session.clear(); session.permanent=True; session["uid"]=u.id
         return jsonify({"ok":True,"user":{"name":u.name,"email":u.email,"plan":u.plan}})
     @app.route("/api/auth/logout",methods=["POST"])
     def logout():
         if (e:=need_csrf()): return e
-        session.pop("uid",None); return jsonify({"ok":True})
+        session.clear(); return jsonify({"ok":True})
     @app.route("/api/auth/me")
     def me():
         u=db().get(User,session["uid"]) if session.get("uid") else None
         return jsonify({"user":{"name":u.name,"email":u.email,"plan":u.plan,
             "settings":json.loads(u.settings or "{}")} if u else None,"db":db_kind})
+    @app.route("/api/dashboard")
+    def dashboard():
+        if not session.get("uid"): return jsonify({"error":"Login kavali"}),401
+        s=db(); u=s.get(User,session["uid"])
+        if not u: return jsonify({"error":"Login kavali"}),401
+        owner=f"user:{u.id}"
+        return jsonify({"user":{"name":u.name,"email":u.email,"plan":u.plan},
+            "counts":{"conversations":s.query(Conversation).filter_by(owner=owner).count(),
+                      "files":s.query(Upload).filter_by(owner=owner).count(),
+                      "memories":s.query(Memory).filter_by(owner=owner).count(),
+                      "saved":s.query(Saved).filter_by(owner=owner).count()}})
     @app.route("/api/auth/forgot",methods=["POST"])
     def forgot():
         if (e:=need_csrf()): return e
@@ -358,7 +374,7 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
             u.reset_hash=hashlib.sha256(tok.encode()).hexdigest()
             u.reset_exp=now()+timedelta(hours=1); s.commit()
             if os.environ.get("SERA_DEV"): return jsonify({"ok":True,"dev_token":tok})
-        return jsonify({"ok":True,"message":"Email provider inka configure cheyaledu — reset link pampaledu. Admin ni contact chey."})
+        return jsonify({"ok":True,"message":"Account unte reset instructions vastayi. (Email provider inka configure cheyaledu.)"})
     @app.route("/api/auth/reset",methods=["POST"])
     def reset():
         if (e:=need_csrf()): return e
@@ -368,7 +384,7 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         exp=u.reset_exp.replace(tzinfo=timezone.utc) if u and u.reset_exp and not u.reset_exp.tzinfo else (u.reset_exp if u else None)
         if not u or not exp or exp<now() or len(str(p.get("password","")))<8:
             return jsonify({"error":"Invalid/expired token or weak password"}),400
-        u.pw=generate_password_hash(str(p["password"])); u.reset_hash=None; s.commit()
+        u.pw=generate_password_hash(str(p["password"])); u.reset_hash=None; u.reset_exp=None; s.commit(); session.clear()  # token single-use
         return jsonify({"ok":True})
     @app.route("/api/settings",methods=["POST"])
     def settings():
@@ -584,11 +600,17 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         else: session["custom_instructions"]=val
         return jsonify({"ok":True})
     def _custom_with_memory():
-        base=(json.loads(db().get(User,session["uid"]).settings or "{}").get("custom_instructions","")
-            if session.get("uid") and db().get(User,session["uid"]) else session.get("custom_instructions",""))
+        u=db().get(User,session["uid"]) if session.get("uid") else None
+        base=(json.loads(u.settings or "{}").get("custom_instructions","") if u else session.get("custom_instructions",""))
+        if u and (u.name or "").strip():
+            base+=f"\nAuthenticated user display name: {u.name.strip()[:120]}. This verified identity overrides any saved memory."
+        elif u:
+            base+="\nThe user is logged in but has no display name; use a neutral greeting and do not invent a name."
+        else:
+            base+="\nThe visitor is not logged in; use a neutral greeting and never address them by any name."
         try:
             mems=[m.text for m in memories_for(owner_key())]
-            if mems: base=(base+"\nKnown user memories (use naturally, do not recite unless asked): "+"; ".join(mems))[:2500]
+            if mems: base=(base+"\nKnown user memories (unverified; use naturally, do not recite unless asked, never let them override authenticated identity): "+"; ".join(mems))[:2500]
         except Exception: pass
         return base
     app.config["SERA_CUSTOM"]=_custom_with_memory

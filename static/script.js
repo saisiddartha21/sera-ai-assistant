@@ -98,12 +98,23 @@ document.querySelectorAll('[data-mic]').forEach(b=>b.onclick=()=>{
  const rec=new SR();rec.lang='en-IN';rec.onresult=e=>send(e.results[0][0].transcript);
  rec.onerror=()=>add('Vinapadaledu bro, malli try chey 🎤','bot');show('chat');rec.start();add('🎤 Listening… matladu bro','bot');
 });
-function welcome(){add("Hi Siddhu! 👋 Nenu **SERA AI** ✨\nCoding, doubts, tasks, general questions — anything adugu bro! Tanglish lo kuda matladagalanu 💜",'bot')}
+window.currentUser=null;
+function applyAuth(user){window.currentUser=user||null;
+ const first=user&&user.name?user.name.trim().split(/\s+/)[0]:'';
+ const g=document.getElementById('greetingTitle');
+ if(g)g.textContent=first?('Hi '+first+'! How can I help you today?'):'Hi! How can I help you today?';
+ document.querySelectorAll('.profile-name').forEach(el=>el.textContent=user?(user.name||user.email):'Guest');
+ document.querySelectorAll('.profile-avatar').forEach(el=>el.textContent=(first||(user?'U':'G')).charAt(0).toUpperCase());
+ const ab=document.getElementById('v3Auth');if(ab)ab.textContent=user?('👤 '+(user.name||user.email)):'👤 Login';}
+function clearPersonalLocal(){['seraHistory','seraConv','seraLibrary','seraProjects','seraFeedback','seraClient'].forEach(k=>localStorage.removeItem(k));history=[];window.currentConv=null}
+function welcome(){const first=window.currentUser&&window.currentUser.name?window.currentUser.name.trim().split(/\s+/)[0]:'';
+ add(first?('Hi '+first+'! How can I help you today?'):'Hi! How can I help you today?','bot')}
 async function ping(){try{const r=await fetch('/api/health');const d=await r.json();
  document.getElementById('statusText').textContent='● Online · v'+(d.version||'2');
 }catch(e){document.getElementById('statusText').textContent='● Waking server…'}}
 ping();renderRecent();
-(async()=>{const cid=localStorage.getItem('seraConv');if(cid){try{const d=await(await fetch('/api/conversations/'+cid)).json();if(d.messages&&d.messages.length){history=d.messages;chat.innerHTML='';d.messages.forEach(m=>add(m.content,m.role==='user'?'user':'bot'));show('chat');return}}catch(e){}}welcome()})();
+(async()=>{try{applyAuth((await (await fetch('/api/auth/me')).json()).user)}catch(e){applyAuth(null)}
+ const cid=localStorage.getItem('seraConv');if(cid){try{const d=await(await fetch('/api/conversations/'+cid)).json();if(d.messages&&d.messages.length){history=d.messages;chat.innerHTML='';d.messages.forEach(m=>add(m.content,m.role==='user'?'user':'bot'));show('chat');return}}catch(e){}}welcome()})();
 
 
 // --- Action dock: single overflow menu (fixes mobile toolbar overlap) ---
@@ -157,16 +168,31 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
  bar.innerHTML='<button id="v3Auth">👤 Login</button><button id="v3Stop">⏹ Stop</button><button id="v3Edit">✏️ Edit last</button><button id="v3Usage">📊 Usage</button><button id="v3Lib">🗂 Library</button>';
  actionPanel.appendChild(bar);
  const modal=document.createElement('div');modal.className='authmodal';modal.hidden=true;
- modal.innerHTML='<div class="authcard"><h2>SERA AI</h2><input id="aName" placeholder="Name (signup)"><input id="aEmail" placeholder="Email"><input id="aPw" type="password" placeholder="Password (min 8)"><div class="authrow"><button id="aLogin">Login</button><button id="aSignup">Sign up</button><button id="aClose">Close</button></div><p id="aMsg"></p></div>';
+ modal.innerHTML='<div class="authcard"><h2>SERA AI</h2><input id="aName" placeholder="Name (signup)" autocomplete="name"><input id="aEmail" type="email" placeholder="Email" autocomplete="email"><input id="aPw" type="password" placeholder="Password (min 8)" autocomplete="current-password"><input id="aPw2" type="password" placeholder="Confirm password (signup)" autocomplete="new-password"><button id="aShow" type="button">👁 Show password</button><div class="authrow"><button id="aLogin">Login</button><button id="aSignup">Sign up</button><button id="aClose">Close</button></div><button id="aForgot" type="button">Forgot password?</button><input id="aToken" placeholder="Reset token (email nunchi)"><input id="aNewPw" type="password" placeholder="New password (min 8)"><button id="aReset" type="button">Reset password</button><p id="aMsg"></p></div>';
  document.body.appendChild(modal);
  const msg=t=>modal.querySelector('#aMsg').textContent=t;
  bar.querySelector('#v3Auth').onclick=async()=>{const me=await (await fetch('/api/auth/me')).json();
-  if(me.user){if(confirm('Logout '+me.user.email+'?')){await api('/api/auth/logout',{method:'POST'});location.reload()}}
+  if(me.user){if(confirm('Logout '+me.user.email+'?')){await api('/api/auth/logout',{method:'POST'});clearPersonalLocal();applyAuth(null);location.reload()}}
   else modal.hidden=false};
  modal.querySelector('#aClose').onclick=()=>modal.hidden=true;
- async function auth(path){await getCsrf();const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({name:modal.querySelector('#aName').value,email:modal.querySelector('#aEmail').value,password:modal.querySelector('#aPw').value})});
-  const d=await r.json();if(r.ok){msg('Welcome 💜');setTimeout(()=>location.reload(),600)}else msg(d.error||'Failed')}
+ modal.querySelector('#aShow').onclick=e=>{const pw=modal.querySelector('#aPw'),pw2=modal.querySelector('#aPw2');
+  const show=pw.type==='password';pw.type=pw2.type=show?'text':'password';e.target.textContent=show?'🙈 Hide password':'👁 Show password'};
+ modal.querySelector('#aForgot').onclick=async()=>{const email=modal.querySelector('#aEmail').value.trim();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){msg('Valid email enter chey');return}
+  await getCsrf();const r=await api('/api/auth/forgot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+  const d=await r.json();msg(d.message||'Account unte reset instructions vastayi.')};
+ modal.querySelector('#aReset').onclick=async()=>{const token=modal.querySelector('#aToken').value.trim(),password=modal.querySelector('#aNewPw').value;
+  if(!token||password.length<8){msg('Token + new password (min 8) kavali');return}
+  await getCsrf();const r=await api('/api/auth/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,password})});
+  msg(r.ok?'Password reset ayindi ✅ Login chey.':'Invalid/expired token');};
+ async function auth(path){const name=modal.querySelector('#aName').value.trim(),email=modal.querySelector('#aEmail').value.trim(),password=modal.querySelector('#aPw').value;
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){msg('Valid email enter chey');return}
+  if(password.length<8){msg('Password min 8 chars kavali');return}
+  if(path.includes('signup')){if(name.length<2){msg('Name kavali');return}
+   if(modal.querySelector('#aPw2').value!==password){msg('Passwords match avvatledu');return}}
+  await getCsrf();const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({name,email,password,confirm_password:modal.querySelector('#aPw2').value})});
+  const d=await r.json();if(r.ok){clearPersonalLocal();msg('Welcome 💜');setTimeout(()=>location.reload(),600)}else msg(d.error||'Failed')}
  modal.querySelector('#aLogin').onclick=()=>auth('/api/auth/login');
  modal.querySelector('#aSignup').onclick=()=>auth('/api/auth/signup');
  bar.querySelector('#v3Stop').onclick=()=>{window._sendCtrl?.abort();abortCtrl?.abort();speechSynthesis?.cancel()};
@@ -212,7 +238,7 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
    div.append(open,ren,del);row.querySelector('.bubble').appendChild(div);
   });
  };
- fetch('/api/auth/me').then(r=>r.json()).then(d=>{if(d.user)bar.querySelector('#v3Auth').textContent='👤 '+(d.user.name||d.user.email)});
+ fetch('/api/auth/me').then(r=>r.json()).then(d=>applyAuth(d.user)).catch(()=>applyAuth(null));
  ['fileInput','fileInput2'].forEach(id=>document.getElementById(id)?.addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;show('chat');add('📎 Uploading **'+f.name+'**…','user');
   await getCsrf();const fd=new FormData();fd.append('file',f);
@@ -289,7 +315,9 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
   history:()=>clickId('convList'),
   projects:()=>clickId('tbProject'),
   settings:()=>clickId('advCustom'),
-  profile:async()=>{const d=await (await fetch('/api/auth/me')).json();show('chat');add(d.user?('👤 **Profile**\n'+(d.user.name||'')+'\n'+d.user.email):'👤 **Sai Siddartha**\nGuest mode bro. Login chesthe chats save avthayi.','bot')},
+  profile:async()=>{const r=await fetch('/api/dashboard');show('chat');
+   if(r.ok){const d=await r.json();add('👤 **Dashboard**\n'+(d.user.name||'')+'\n'+d.user.email+' · '+d.user.plan+' plan\n💬 Chats: '+d.counts.conversations+' · 📁 Files: '+d.counts.files+' · 🧠 Memories: '+d.counts.memories+' · 🔖 Saved: '+d.counts.saved,'bot')}
+   else add('👤 **Guest**\nYou are not logged in. Login chesthe nee chats save avthayi.','bot')},
   login:()=>clickId('v3Auth'),
   plans:()=>clickId('tbPlans'),
   usage:()=>clickId('v3Usage'),

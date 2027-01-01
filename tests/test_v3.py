@@ -6,7 +6,7 @@ def csrf(c): return c.get("/api/csrf").get_json()["csrf"]
 def test_auth_isolation_upload_csv():
     a=sera.app.test_client(); b=sera.app.test_client()
     import uuid; em=f"u{uuid.uuid4().hex[:8]}@test.com"
-    r=a.post("/api/auth/signup",json={"name":"T","email":em,"password":"password123"},headers={"X-CSRF-Token":csrf(a)})
+    r=a.post("/api/auth/signup",json={"name":"Test User","email":em,"password":"password123"},headers={"X-CSRF-Token":csrf(a)})
     assert r.status_code==200, r.data
     assert a.get("/api/auth/me").get_json()["user"]["email"]==em
     assert b.get("/api/auth/me").get_json()["user"] is None
