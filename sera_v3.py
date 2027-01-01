@@ -159,13 +159,18 @@ def doc_answer(text,question):
     return ("📄 **Document nunchi:**\n"+"\n".join("- "+b[:400] for b in best)) if best else "Document lo aa answer dorakaledu bro."
 
 _MEM_PATTERNS=[r"(?i)remember(?: that)?[:\s]+(.+)",r"(?i)my name is\s+(.+)",r"(?i)na peru\s+(.+)",r"(?i)i live in\s+(.+)",r"(?i)i prefer\s+(.+)",r"(?i)my favou?rite\s+(.+)",r"(?i)naku\s+(.+)\s+istam",r"(?i)i am (?:a |an )?(.+)"]
+_SENSITIVE=re.compile(r"(?i)password|otp|api.?key|secret|token|aadhaar|pan card|bank|account number|card number|cvv|pin\b|salary|phone|mobile number|email|address|ssn")
+_TRANSIENT=re.compile(r"(?i)^i am (confused|happy|sad|tired|busy|hungry|angry|bored|sick|fine|ok|okay|here|ready|done|waiting|thinking|asking|trying|going|coming|working|studying|learning)\b")
+def is_sensitive(text): return bool(_SENSITIVE.search(text or ""))
 def extract_memory(message):
     msg=message.strip().rstrip(".")
+    if is_sensitive(msg) or "?" in msg: return None
     for pat in _MEM_PATTERNS:
         m=re.search(pat,msg)
         if m:
             fact=m.group(0).strip()[:300]
-            if 4<len(fact)<300 and "?" not in fact: return fact
+            if _TRANSIENT.search(fact): return None
+            if 4<len(fact)<300: return fact
     return None
 def save_memory(owner,text):
     if not text: return None
@@ -454,6 +459,7 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
             if (e:=need_csrf()): return e
             text=str((request.get_json(silent=True) or {}).get("text","")).strip()[:300]
             if len(text)<3: return jsonify({"error":"memory text kavali"}),400
+            if is_sensitive(text): return jsonify({"error":"Sensitive info memory lo save cheyanu bro"}),400
             mid=save_memory(owner_key(),text)
             return jsonify({"ok":True,"id":mid})
         return jsonify([{"id":m.id,"text":m.text} for m in memories_for(owner_key(),limit=50)])
