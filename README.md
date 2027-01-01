@@ -2,7 +2,7 @@
 
 # 🤖 SERA AI Assistant
 
-### A personal AI assistant web app — currently in progress 🚧
+### A completed personal assistant web app — Python Flask + HTML/CSS/JavaScript
 
 ![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-000000?style=for-the-badge&logo=flask&logoColor=white)
@@ -12,68 +12,74 @@
 
 </div>
 
----
+> ✅ **Status: Completed.** SERA is a **rule-based** assistant — it does not use an external LLM/OpenAI API and needs no API key. Unknown questions get an honest fallback instead of a made-up answer.
 
-## 📌 Overview
+## ✨ Features
 
-**SERA** is my personal AI assistant project — a web application with a Flask backend and a clean, responsive HTML/CSS/JavaScript frontend. It's where I combine my Python and web-development skills and keep adding features as I learn.
-
-> 🚧 **Status:** In progress — actively being built and improved.
-
-## ✨ What It Does
-
-| Area | Details |
+| Feature | Example |
 |:---|:---|
-| 💬 **Assistant Interface** | Chat-style web UI for interacting with the assistant |
-| ⚙️ **Flask Backend** | Python routes handling requests and responses |
-| 🎨 **Responsive Frontend** | HTML, CSS and JavaScript designed to work across screen sizes |
-| 🧩 **Modular Design** | Built so new assistant features can be added step by step |
+| 💬 Chat UI | Responsive chat with quick-action chips + dark mode |
+| 🎤 Voice input/output | Browser Web Speech API (Chrome) — tap the mic and talk |
+| 🧮 Calculator | `calculate 25*4+10` → safe AST-based evaluation, no `eval()` |
+| ✅ Tasks / reminders | `add task study Python`, `show tasks`, `done 1` (saved to `data.json`) |
+| 📝 Notes | `note my idea`, `show notes` |
+| 🕐 Time & date | `what is the time`, `today` |
+| 😄 Jokes & motivation | `tell me a joke`, `motivate me` |
+| ❓ Help | `help` lists every command |
 
-<details>
-<summary><b>🧠 What I'm learning through SERA — click to expand</b></summary>
+## 🖼️ Interface
 
-- Structuring a Flask application
-- Connecting a frontend to backend routes
-- Designing a neat, interactive UI/UX
-- Debugging full-stack issues end to end
-- Version control with Git & GitHub
-
-</details>
+A clean gradient chat window: header with theme toggle, message bubbles (user right / SERA left), quick-action chips (Help, Time, Calculate, My tasks, Joke, Motivate me), and an input bar with mic + send buttons. Fully responsive for mobile.
 
 ## 🛠️ Tech Stack
 
-- **Backend:** Python · Flask
-- **Frontend:** HTML · CSS · JavaScript
-- **Tools:** Git · GitHub · VS Code
+- **Backend:** Python · Flask (REST endpoint `/api/chat`, `/api/tasks`, `/api/health`)
+- **Frontend:** HTML · CSS · JavaScript · Web Speech API
+- **Storage:** JSON file · **Tests:** pytest
 
 ## ▶️ How to Run
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/saisiddartha21/sera-ai-assistant.git
-
-# 2. Install dependencies
-pip install flask
-
-# 3. Run the app
+cd sera-ai-assistant
+pip install -r requirements.txt
 python app.py
+# open http://127.0.0.1:5000
 ```
 
-Then open the local address shown in your terminal.
+## 🧪 Tests
 
-## 🚀 Roadmap
+```bash
+pip install pytest
+python -m pytest tests/ -v
+```
 
-- [ ] Smarter assistant responses
-- [ ] Voice input/output
-- [ ] Better UI animations and themes
+## 📁 Project Structure
+
+```
+sera-ai-assistant/
+├── app.py                 # Flask backend + assistant logic
+├── templates/index.html   # Chat UI
+├── static/style.css       # Styling + dark mode
+├── static/script.js       # Chat + voice input
+├── tests/test_app.py      # pytest suite
+├── requirements.txt
+└── .gitignore
+```
+
+## 🚀 Future Upgrades
+
+- [ ] Optional LLM API integration (with user's own key)
+- [ ] Live weather via a free weather API
+- [ ] User accounts + database storage
 - [ ] Deploy a live demo
 
 ---
 
 <div align="center">
 
-**Built by [Marripelli Sai Siddartha](https://github.com/saisiddartha21)** · B.Tech CSE '27 · Data Science & AI/ML
+**Built by [Marripelli Sai Siddartha](https://github.com/saisiddartha21)** · B.Tech CSE '27
 
-[LinkedIn](https://linkedin.com/in/marripelli-sai-siddartha) · [Instagram](https://instagram.com/saisiddartha__xv)
+[LinkedIn](https://linkedin.com/in/marripelli-sai-siddartha)
 
 </div>

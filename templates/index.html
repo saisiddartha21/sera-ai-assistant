@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SERA AI Assistant</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="app">
+  <header>
+    <div class="logo">🤖</div>
+    <div><h1>SERA AI Assistant</h1><p>Python Flask · rule-based assistant · voice input supported</p></div>
+    <button id="theme" aria-label="Toggle theme">🌙</button>
+  </header>
+  <section id="chat" aria-live="polite"></section>
+  <div class="chips">
+    <button data-msg="help">Help</button><button data-msg="what is the time">Time</button>
+    <button data-msg="calculate 25*4+10">Calculate</button><button data-msg="show tasks">My tasks</button>
+    <button data-msg="tell me a joke">Joke</button><button data-msg="motivate me">Motivate me</button>
+  </div>
+  <form id="form">
+    <button type="button" id="mic" aria-label="Voice input">🎤</button>
+    <input id="input" placeholder="Ask SERA… e.g. add task study Python" autocomplete="off" required>
+    <button type="submit">Send ➤</button>
+  </form>
+</main>
+<script src="/static/script.js"></script>
+</body>
+</html>
