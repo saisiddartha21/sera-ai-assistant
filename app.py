@@ -1,138 +1,153 @@
-"""SERA AI Assistant - Flask backend.
-
-A rule-based personal assistant (no external AI API / no API key needed).
-It honestly handles: greetings, time/date, calculator, tasks & reminders
-(in-memory + JSON file), notes, jokes, motivational quotes, and help.
-Unknown questions get a clear fallback instead of a fake answer.
+"""SERA AI - premium chatbot by Marripelli Sai Siddartha.
+Local brain (greetings, Tanglish, coding, GK, math, tasks/notes) +
+optional free LLM (Pollinations, no key, timeout+fallback) +
+optional OPENAI_API_KEY for full LLM power. Honest: free API can rate-limit.
 """
-import ast
-import json
-import operator
-import os
-import random
-import re
-from datetime import datetime
-
+import ast, json, operator, os, random, re, urllib.request, urllib.parse
+from datetime import datetime, timezone, timedelta
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
 DATA_FILE = os.path.join(os.path.dirname(__file__), "data.json")
-
-JOKES = [
-    "Why do programmers prefer dark mode? Because light attracts bugs!",
-    "Why did the developer go broke? He used up all his cache.",
-    "There are only 10 types of people: those who understand binary and those who don't.",
-]
-QUOTES = [
-    "Small steps every day beat big plans someday.",
-    "Consistency is what transforms average into excellence.",
-    "First, solve the problem. Then, write the code.",
-]
-
+IST = timezone(timedelta(hours=5, minutes=30))
+JOKES=["Why do programmers prefer dark mode? Because light attracts bugs! 😄","Why did the developer go broke? He used up all his cache.","There are only 10 types of people: those who understand binary and those who don't."]
+QUOTES=["Small steps every day beat big plans someday. 💪","Consistency is what transforms average into excellence.","First, solve the problem. Then, write the code."]
+KNOWLEDGE={
+ "python":"**Python** is a beginner-friendly programming language used for AI/ML, data analysis, web backends (Flask/Django) and automation.\n```python\nprint('Hello, SERA!')\n```",
+ "flask":"**Flask** is a lightweight Python web framework. SERA itself runs on Flask!\n```python\nfrom flask import Flask\napp=Flask(__name__)\n@app.route('/')\ndef home(): return 'Hello'\napp.run(port=5000)\n```",
+ "sql":"**SQL** queries databases. Most used: `SELECT`, `WHERE`, `JOIN`, `GROUP BY`.\n```sql\nSELECT name, marks FROM students WHERE marks > 80 ORDER BY marks DESC;\n```",
+ "machine learning":"**Machine Learning** = computers learn patterns from data instead of fixed rules. Example: predict student marks from study hours using Scikit-learn.",
+ "artificial intelligence":"**AI** means software that can understand, generate and decide — chatbots, image recognition, recommendations. SERA is a small AI assistant built by Siddartha.",
+ " ai":"**AI** means software that can understand, generate and decide — chatbots, recommendations, image recognition.",
+ "git":"**Git** tracks code changes. Basics: `git add .` → `git commit -m 'msg'` → `git push`. GitHub hosts the repo online.",
+ "api":"An **API** is how apps talk to each other. Example: SERA frontend calls `/api/chat` and Flask replies with JSON.",
+ "html":"**HTML** builds web page structure: headings, buttons, inputs. CSS styles it, JavaScript makes it interactive.",
+ "javascript":"**JavaScript** makes web pages interactive — clicks, chat messages, animations, all in the browser.",
+ "data analyst":"A **Data Analyst** cleans data (Pandas/Excel), finds patterns (EDA), and presents insights with charts/SQL to help decisions.",
+ "capital of india":"The capital of India is **New Delhi** 🇮🇳",
+ "capital of telangana":"The capital of Telangana is **Hyderabad**.",
+ "prime minister of india":"The Prime Minister of India is **Narendra Modi** (as of 2026).",
+ "who invented":"Tell me what — computer, internet, Python? Example: 'who invented Python' → Guido van Rossum (1991).",
+ "python inventor":"Python was created by **Guido van Rossum** in 1991.",
+ "photosynthesis":"**Photosynthesis**: plants use sunlight + water + CO₂ to make glucose + oxygen. Equation: 6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂ 🌱",
+ "gravity":"**Gravity** is the force pulling objects together. On Earth it accelerates falling objects at ~9.8 m/s².",
+}
+CODE_TEMPLATES={
+ "fibonacci":"```python\ndef fibonacci(n):\n    a,b=0,1\n    for _ in range(n):\n        print(a,end=' ')\n        a,b=b,a+b\nfibonacci(10)  # 0 1 1 2 3 5 8 13 21 34\n```",
+ "prime":"```python\ndef is_prime(n):\n    if n<2: return False\n    for i in range(2,int(n**0.5)+1):\n        if n%i==0: return False\n    return True\nprint(is_prime(17))  # True\n```",
+ "palindrome":"```python\ns=input('Enter text: ')\nprint('Palindrome' if s==s[::-1] else 'Not palindrome')\n```",
+ "factorial":"```python\nimport math\nprint(math.factorial(5))  # 120\n```",
+ "flask app":"```python\nfrom flask import Flask, jsonify, request\napp=Flask(__name__)\n@app.route('/api/chat',methods=['POST'])\ndef chat():\n    msg=request.get_json()['message']\n    return jsonify(reply=f'You said: {msg}')\nif __name__=='__main__': app.run(port=5000)\n```",
+ "sql join":"```sql\nSELECT s.name, c.course_name\nFROM students s\nJOIN courses c ON s.course_id=c.id;\n```",
+ "hello world":"```python\nprint('Hello, World!')\n```",
+}
 def load_data():
     if os.path.exists(DATA_FILE):
         try:
-            with open(DATA_FILE, encoding="utf-8") as f:
-                return json.load(f)
-        except (json.JSONDecodeError, OSError):
-            pass
-    return {"tasks": [], "notes": []}
-
-def save_data(data):
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-
-OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
-       ast.Div: operator.truediv, ast.Pow: operator.pow, ast.Mod: operator.mod}
-
+            with open(DATA_FILE,encoding="utf-8") as f: return json.load(f)
+        except Exception: pass
+    return {"tasks":[],"notes":[]}
+def save_data(d):
+    try:
+        with open(DATA_FILE,"w",encoding="utf-8") as f: json.dump(d,f,indent=2)
+    except OSError: pass
+OPS={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,ast.Pow:operator.pow,ast.Mod:operator.mod,ast.FloorDiv:operator.floordiv}
 def safe_calc(expr):
-    def ev(node):
-        if isinstance(node, ast.Expression):
-            return ev(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return node.value
-        if isinstance(node, ast.BinOp) and type(node.op) in OPS:
-            return OPS[type(node.op)](ev(node.left), ev(node.right))
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-            return -ev(node.operand)
-        raise ValueError("unsupported")
-    return ev(ast.parse(expr, mode="eval"))
+    def ev(n):
+        if isinstance(n,ast.Expression): return ev(n.body)
+        if isinstance(n,ast.Constant) and isinstance(n.value,(int,float)): return n.value
+        if isinstance(n,ast.BinOp) and type(n.op) in OPS: return OPS[type(n.op)](ev(n.left),ev(n.right))
+        if isinstance(n,ast.UnaryOp) and isinstance(n.op,ast.USub): return -ev(n.operand)
+        raise ValueError
+    return ev(ast.parse(expr,mode="eval"))
 
-def reply(message):
-    msg = message.strip().lower()
-    data = load_data()
-    if re.search(r"\b(hi|hello|hey|namaste)\b", msg):
-        return "Hello! I'm SERA. Ask me for the time, a calculation, or say 'add task ...'. Type 'help' to see everything I can do."
-    if "your name" in msg or "who are you" in msg:
-        return "I'm SERA, a personal assistant web app built with Python (Flask) and JavaScript by Marripelli Sai Siddartha."
-    if msg in ("help", "what can you do", "commands"):
-        return ("I can: tell time/date • calculate (e.g. 'calculate 25*4+10') • "
-                "add/list/complete tasks ('add task buy milk', 'show tasks', 'done 1') • "
-                "save notes ('note my idea', 'show notes') • tell a joke • motivate you.")
-    if "time" in msg:
-        return "The time is " + datetime.now().strftime("%I:%M %p") + "."
-    if "date" in msg or "today" in msg:
-        return "Today is " + datetime.now().strftime("%A, %d %B %Y") + "."
-    m = re.search(r"(?:calculate|calc|what is|compute)\s+([\d\s\+\-\*/\.\(\)%]+)", msg)
-    if m:
+def llm_reply(message,history):
+    """Free Pollinations (no key) or OpenAI if key set. Returns None on any failure."""
+    if os.environ.get("SERA_DISABLE_LLM"): return None
+    system="You are SERA AI, a friendly assistant built by Marripelli Sai Siddartha. Reply helpfully, concise, in user's language (English/Tanglish/Telugu). Use markdown when useful."
+    msgs=[{"role":"system","content":system}]+(history or [])[-6:]+[{"role":"user","content":message}]
+    key=os.environ.get("OPENAI_API_KEY")
+    try:
+        if key:
+            url="https://api.openai.com/v1/chat/completions"; model=os.environ.get("OPENAI_MODEL","gpt-4o-mini")
+            headers={"Content-Type":"application/json","Authorization":f"Bearer {key}"}
+        else:
+            url="https://text.pollinations.ai/"; model="openai"; headers={"Content-Type":"application/json"}
+        req=urllib.request.Request(url,data=json.dumps({"model":model,"messages":msgs}).encode(),headers=headers)
+        with urllib.request.urlopen(req,timeout=14) as r:
+            raw=r.read().decode("utf-8","ignore").strip()
+        if not raw or raw.startswith("{") and "SERVICE_UNAVAILABLE" in raw: return None
         try:
-            result = safe_calc(m.group(1).strip())
-            return f"{m.group(1).strip()} = {result:g}" if isinstance(result, float) else f"= {result}"
+            d=json.loads(raw); txt=d["choices"][0]["message"]["content"].strip()
+            return txt or None
         except Exception:
-            return "Sorry, I couldn't calculate that. Try like: calculate 25*4+10"
-    m = re.match(r"(?i)(?:add task|remind me to|task)\s+(.+)", message.strip())
+            return raw[:4000] if len(raw)>2 and not raw.startswith("{") else None
+    except Exception:
+        return None
+
+def reply(message,history=None):
+    raw=message.strip(); msg=" "+raw.lower().strip(" .!?")+" "; data=load_data()
+    tanglish=any(w in msg for w in [" bro"," chey"," enti"," ela "," unnav"," cheppu"," kavali"," avna"," sare"])
+    if re.fullmatch(r"\s*(hi+|hello+|hey+|namaste|hii+|yo|hola)[\s!.]*",raw,re.I):
+        return "Hi Siddhu! 👋 Nenu **SERA AI**. Em kavali bro? Coding, doubts, tasks — anything adugu!" if tanglish or True else "Hi!"
+    if any(p in msg for p in ["how are you","ela unnav","how r u"]): return "Super ga unna bro! 😊 Nuvvu ela unnav? Em help kavali?"
+    if any(p in msg for p in ["who are you","your name","nuvvu evaru","what is sera"]):
+        return "Nenu **SERA AI** ✨ — Marripelli Sai Siddartha build chesina AI assistant. Python Flask backend, premium purple UI, voice, tasks, coding help, general questions anni try chestha!"
+    if any(p in msg for p in ["who created","who made you","creator","siddartha"]):
+        return "Na creator **Marripelli Sai Siddartha** — B.Tech CSE, Balaji Institute of Technology & Science, Warangal. GitHub: github.com/saisiddartha21"
+    if msg.strip() in ("help","commands","what can you do","em cheyaglav"):
+        return "**Nenu cheyagaligevi:**\n• 💬 General questions & explanations\n• 💻 Coding help — `python code for fibonacci`\n• 🧮 Math — `calculate 25*4+10`\n• ✅ Tasks — `add task study Python`, `show tasks`\n• 📝 Notes — `note my idea`\n• 🎤 Voice input (mic tap chey)\n• 😄 Joke / motivation\n\nTanglish lo kuda adugochu bro!"
+    if " time" in msg and "capital" not in msg: return f"⏰ Ippudu time **{datetime.now(IST).strftime('%I:%M %p')} IST**."
+    if any(p in msg for p in [" date"," today"," eeroju"]): return f"📅 Eeroju **{datetime.now(IST).strftime('%A, %d %B %Y')}**."
+    m=re.search(r"(?:calculate|calc|compute|what is|entha)\s+([\d\s\+\-\*/\.\(\)%]+)",msg)
+    if m and any(c.isdigit() for c in m.group(1)):
+        try:
+            r=safe_calc(m.group(1).strip()); return f"🧮 **{m.group(1).strip()} = {r:g}**"
+        except Exception: return "Calculation ardham kaledu bro. Example: `calculate 25*4+10`"
+    if re.fullmatch(r"[\d\s\+\-\*/\.\(\)%]+",raw) and any(op in raw for op in "+-*/"):
+        try: return f"🧮 **{raw} = {safe_calc(raw):g}**"
+        except Exception: pass
+    m=re.match(r"(?i)(?:add task|remind me to|task)\s+(.+)",raw)
     if m:
-        data["tasks"].append({"text": m.group(1).strip(), "done": False})
-        save_data(data)
-        return f"Task added: {m.group(1).strip()} ✅ ({len(data['tasks'])} total)"
-    if "show tasks" in msg or msg == "tasks":
-        if not data["tasks"]:
-            return "No tasks yet. Say 'add task ...' to add one."
-        return "\n".join(f"{i+1}. {'✅' if t['done'] else '⬜'} {t['text']}" for i, t in enumerate(data["tasks"]))
-    m = re.match(r"done\s+(\d+)", msg)
-    if m and 1 <= int(m.group(1)) <= len(data["tasks"]):
-        data["tasks"][int(m.group(1)) - 1]["done"] = True
-        save_data(data)
-        return "Marked done ✅ Great job!"
-    m = re.match(r"(?i)note\s+(.+)", message.strip())
-    if m:
-        data["notes"].append(m.group(1).strip())
-        save_data(data)
-        return "Note saved 📝"
-    if "show notes" in msg:
-        return "\n".join(f"- {n}" for n in data["notes"]) or "No notes yet."
-    if "joke" in msg:
-        return random.choice(JOKES)
-    if "motivat" in msg or "quote" in msg:
-        return random.choice(QUOTES)
-    if "weather" in msg:
-        return "I don't have a weather API key connected yet, so I can't check live weather honestly. That's a planned upgrade."
-    if "thank" in msg:
-        return "You're welcome! 😊"
-    if msg in ("bye", "goodbye"):
-        return "Goodbye! Take care 👋"
-    return ("I don't know that one yet — I'm a rule-based assistant, not a large language model. "
-            "Type 'help' to see what I can do.")
+        data["tasks"].append({"text":m.group(1).strip(),"done":False}); save_data(data)
+        return f"✅ Task added: **{m.group(1).strip()}** ({len(data['tasks'])} total)"
+    if "show tasks" in msg or msg.strip()=="tasks":
+        return "\n".join(f"{i+1}. {'✅' if t['done'] else '⬜'} {t['text']}" for i,t in enumerate(data["tasks"])) or "Tasks levu bro. `add task study Python` ani cheppu."
+    m=re.match(r"done\s+(\d+)",msg.strip())
+    if m and 1<=int(m.group(1))<=len(data["tasks"]):
+        data["tasks"][int(m.group(1))-1]["done"]=True; save_data(data); return "✅ Done ga mark chesa. Great job bro!"
+    m=re.match(r"(?i)note\s+(.+)",raw)
+    if m: data["notes"].append(m.group(1).strip()); save_data(data); return "📝 Note save chesa bro."
+    if "show notes" in msg: return "\n".join(f"- {n}" for n in data["notes"]) or "Notes levu."
+    if "joke" in msg: return random.choice(JOKES)
+    if any(p in msg for p in ["motivat","quote","sad","bored"]): return random.choice(QUOTES)+" Nuvvu cheyagalav bro! 💜"
+    if any(p in msg for p in ["thank","thanks","dhanyavad"]): return "Welcome bro! 😊 Inkemaina kavala?"
+    if msg.strip() in ("bye","goodbye","tata"): return "Bye bro! 👋 Malli kaluddam."
+    if "weather" in msg: return "Live weather API inka connect cheyaledu bro, honest ga chepthunna. Planned upgrade 🌤️"
+    if "resume" in msg: return "**Resume tips:** 1 page, role ki tailored headline, projects with GitHub links, skills JD match, measurable results, simple white structure. Siddartha v6 style best!"
+    if "interview" in msg: return "**Interview prep:** Python basics, SQL queries, 1 project deep ga explain chey, DSA easy problems, 'Tell me about yourself' 1 minute practice chey bro."
+    if "study plan" in msg or "learn python" in msg: return "**7-day Python plan:** Day1 variables/loops, Day2 functions, Day3 lists/dicts, Day4 file handling, Day5 Pandas, Day6 Flask API, Day7 mini project. Daily 1 hour chalu bro!"
+    for k,v in CODE_TEMPLATES.items():
+        if k in msg and any(w in msg for w in ["code","program","write","python","sql","example","chey"]): return f"Idigo bro **{k}** code:\n{v}"
+    for k,v in sorted(KNOWLEDGE.items(),key=lambda x:-len(x[0])):
+        if k.strip() and re.search(r"\b"+re.escape(k.strip())+r"\b",msg): return v
+    ai=llm_reply(raw,history)
+    if ai: return ai
+    return (f"Bro, **'{raw[:80]}'** gurinchi na local brain lo direct answer ledu, free AI service ippudu busy/rate-limit lo undi. "
+            "Kani nenu coding, math, tasks, Python/SQL/AI explanations lo strong. Konchem detail ga adugu, leka `help` type chey — try chestha! 💜")
 
 @app.route("/")
-def index():
-    return render_template("index.html")
-
-@app.route("/api/chat", methods=["POST"])
+def index(): return render_template("index.html")
+@app.route("/api/chat",methods=["POST"])
 def chat():
-    payload = request.get_json(silent=True) or {}
-    message = str(payload.get("message", "")).strip()
-    if not message:
-        return jsonify({"reply": "Please type a message."}), 400
-    return jsonify({"reply": reply(message)})
-
-@app.route("/api/tasks", methods=["GET"])
-def tasks():
-    return jsonify(load_data()["tasks"])
-
+    p=request.get_json(silent=True) or {}; message=str(p.get("message","")).strip()
+    if not message: return jsonify({"reply":"Message type chey bro 😊"}),400
+    hist=p.get("history") if isinstance(p.get("history"),list) else []
+    hist=[{"role":h.get("role"),"content":str(h.get("content",""))[:1000]} for h in hist if isinstance(h,dict) and h.get("role") in ("user","assistant")]
+    return jsonify({"reply":reply(message,hist)})
+@app.route("/api/tasks")
+def tasks(): return jsonify(load_data()["tasks"])
 @app.route("/api/health")
-def health():
-    return jsonify({"status": "ok", "app": "SERA AI Assistant"})
-
-if __name__ == "__main__":
-    app.run(debug=True, port=int(os.environ.get("PORT", 5000)))
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"2.0"})
+if __name__=="__main__":
+    app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)))
