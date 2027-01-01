@@ -254,3 +254,36 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
  });
  input.setAttribute('aria-label','Message SERA');chat.setAttribute('role','log');chat.setAttribute('aria-live','polite');
 })();
+
+// --- Drawer direct actions v3.3 (no hidden proxies) ---
+(function drawerActions(){
+ const drawer=document.getElementById('drawer'),scrim=document.getElementById('scrim'),ham=document.getElementById('hamburger');
+ const close=()=>{drawer?.classList.remove('open');if(scrim)scrim.hidden=true;ham?.setAttribute('aria-expanded','false')};
+ const clickId=id=>document.getElementById(id)?.click();
+ const actions={
+  newchat:()=>clickId('newChat'),
+  home:()=>show('home'),
+  chat:()=>show('chat'),
+  explore:()=>show('home','explore'),
+  library:()=>clickId('v3Lib'),
+  history:()=>clickId('convList'),
+  projects:()=>clickId('tbProject'),
+  settings:()=>clickId('advCustom'),
+  profile:async()=>{const d=await (await fetch('/api/auth/me')).json();show('chat');add(d.user?('👤 **Profile**\n'+(d.user.name||'')+'\n'+d.user.email):'👤 **Sai Siddartha**\nGuest mode bro. Login chesthe chats save avthayi.','bot')},
+  login:()=>clickId('v3Auth'),
+  plans:()=>clickId('tbPlans'),
+  usage:()=>clickId('v3Usage'),
+  theme:()=>clickId('tbTheme'),
+  export:()=>clickId('tbExport'),
+  edit:()=>clickId('v3Edit'),
+  stop:()=>{clickId('v3Stop');show('chat');add('⏹ Stopped bro.','bot')},
+ };
+ document.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',e=>{
+  e.preventDefault();e.stopPropagation();close();
+  const fn=actions[b.dataset.action];if(fn)setTimeout(fn,60);
+ }));
+ // desktop sidebar library/history/settings direct
+ document.querySelectorAll('.side .nav').forEach(b=>{
+  if(b.textContent.includes('Library'))b.addEventListener('click',()=>setTimeout(()=>clickId('v3Lib'),60));
+ });
+})();
