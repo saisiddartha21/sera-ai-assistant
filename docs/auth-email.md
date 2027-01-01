@@ -23,3 +23,8 @@ daily limits, less professional sender).
 Until SMTP env vars are set, `/api/auth/forgot` returns the same neutral
 message and simply cannot deliver — it never reveals whether an account
 exists, and tokens are never logged or returned (except `SERA_DEV` locally).
+
+## Status (v4.5)
+SMTP code is complete and tested (mocked). Remaining owner step only:
+create Brevo free account, verify sender, set SMTP_* + APP_BASE_URL on
+Render (never in chat/GitHub), save, then test Forgot password.

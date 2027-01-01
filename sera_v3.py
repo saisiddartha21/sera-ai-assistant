@@ -5,6 +5,7 @@ import hashlib, html, io, json, logging, os, re, secrets, smtplib, ssl, struct, 
 from email.message import EmailMessage
 import xml.etree.ElementTree as ET
 log=logging.getLogger("sera")
+VISION_FN=None  # set by app.py: gemini_vision(raw,mime,question)
 from datetime import datetime, timezone, timedelta
 from flask import jsonify, request, session, Response, stream_with_context
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -210,13 +211,21 @@ def extract_upload(filename,raw):
         except Exception: raise ValueError("DOCX read avvaledu bro, file corrupt ayundachu.")
         return "docx",summarize_text(text),text
     if ext in ("png","jpg","jpeg","webp","gif"):
+        mime={"png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif"}[ext]
+        magic={"png":raw[:8]==b"\x89PNG\r\n\x1a\n","jpg":raw[:3]==b"\xff\xd8\xff","jpeg":raw[:3]==b"\xff\xd8\xff","webp":raw[:4]==b"RIFF" and raw[8:12]==b"WEBP","gif":raw[:6] in (b"GIF87a",b"GIF89a")}[ext]
+        if not magic: raise ValueError("Image file corrupt bro (valid image kaadu).")
         dims=""
         try:
-            if ext=="png" and raw[:8]==b"\x89PNG\r\n\x1a\n":
-                w,h=struct.unpack(">II",raw[16:24]); dims=f" {w}×{h}px,"
+            if ext=="png": w,h=struct.unpack(">II",raw[16:24]); dims=f" {w}×{h}px,"
             elif ext=="gif": w,h=struct.unpack("<HH",raw[6:10]); dims=f" {w}×{h}px,"
         except Exception: pass
-        return "image",f"🖼️ Image **{filename}** library lo save chesa ({len(raw)//1024} KB,{dims}). Vision/OCR inka ledu, honest ga. Gemini key unte future lo image understanding.", ""
+        vision=None
+        if VISION_FN:
+            try: vision=VISION_FN(raw,mime,"")
+            except Exception: vision=None
+        if vision:
+            return "image",f"🖼️ **{filename}** ({len(raw)//1024} KB,{dims}) Gemini vision:\n\n{vision}\n\nImage gurinchi question adugu bro (`doc: ...`).",vision[:60000]
+        return "image",f"🖼️ Image **{filename}** library lo save chesa ({len(raw)//1024} KB,{dims}). Gemini vision ippudu available ledu (key/quota), honest ga — konchem sepu tarvata malli upload chey.", ""
     raise ValueError("Unsupported file type. CSV, Excel, PDF, DOCX, TXT, MD, image matrame.")
 
 def summarize_text(text):
@@ -681,6 +690,46 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         s=db(); s.add(Saved(owner=owner_key(),kind="feedback",title=str(v),content=str(p.get("text",""))[:500]))
         s.add(Usage(owner=owner_key(),action="feedback_up" if v==1 else "feedback_down")); s.commit()
         return jsonify({"ok":True})
+    @app.route("/api/vision",methods=["POST"])
+    def vision_route():
+        """Direct image Q&A: multipart file + optional question. Owner session, CSRF, rate-limited."""
+        if (e:=need_csrf()): return e
+        if not rate_ok("vision:"+(request.remote_addr or "?"),10,60): return jsonify({"error":"rate limit"}),429
+        f=request.files.get("file")
+        if not f or not f.filename: return jsonify({"error":"Image select chey"}),400
+        raw=f.read()
+        if len(raw)>5*1024*1024: return jsonify({"error":"Max 5MB"}),413
+        name=secure_filename(f.filename)
+        try: kind,summary,text=extract_upload(name,raw)
+        except Exception as ex: return jsonify({"error":str(ex)[:200]}),400
+        if kind!="image": return jsonify({"error":"Image file matrame (PNG/JPG/WEBP/GIF)"}),400
+        q=str(request.form.get("question","")).strip()[:500]
+        answer=summary
+        if q and VISION_FN:
+            mime={"png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif"}.get(name.rsplit(".",1)[-1].lower(),"image/png")
+            try: answer=VISION_FN(raw,mime,q) or summary
+            except Exception: answer=summary
+        s=db(); up=Upload(owner=owner_key(),filename=name,kind=kind,summary=summary,text=text[:60000])
+        s.add(up); s.add(Usage(owner=owner_key(),action="vision")); s.commit()
+        return jsonify({"ok":True,"id":up.id,"filename":name,"answer":answer,"vision":bool(text)})
+    @app.route("/api/account/backup")
+    def account_backup():
+        """Full owner backup JSON (restore-ready). Logged-in only; never other users' data."""
+        if not session.get("uid"): return jsonify({"error":"Login kavali"}),401
+        s=db(); owner=owner_key(); u=s.get(User,session["uid"])
+        convs=s.query(Conversation).filter_by(owner=owner).all()
+        data={"backup_version":1,"app":"SERA AI","exported_at":now().isoformat(),"db":db_kind,
+            "user":{"name":u.name,"email":u.email,"plan":u.plan,"settings":json.loads(u.settings or "{}")} if u else None,
+            "conversations":[{"title":c.title,"created":c.created.isoformat() if c.created else None,
+                "messages":[{"role":m.role,"content":m.content,"created":m.created.isoformat() if m.created else None} for m in s.query(Message).filter_by(conv_id=c.id).order_by(Message.id).all()]} for c in convs],
+            "uploads":[{"filename":x.filename,"kind":x.kind,"summary":x.summary,"text":x.text} for x in s.query(Upload).filter_by(owner=owner).all()],
+            "projects":[{"name":x.name,"data":x.data} for x in s.query(Project).filter_by(owner=owner).all()],
+            "saved":[{"kind":x.kind,"title":x.title,"content":x.content} for x in s.query(Saved).filter_by(owner=owner).all()],
+            "memories":[m.text for m in s.query(Memory).filter_by(owner=owner).all()],
+            "notifications":[{"text":n.text,"read":n.read} for n in s.query(Notification).filter_by(owner=owner).all()]}
+        log.info("backup export owner=%s",owner)
+        return Response(json.dumps(data,indent=2),mimetype="application/json",
+            headers={"Content-Disposition":"attachment; filename=sera-backup.json","Cache-Control":"no-store"})
     @app.route("/api/account/export")
     def account_export():
         s=db(); owner=owner_key()

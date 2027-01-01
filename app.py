@@ -123,6 +123,22 @@ def gemini_stream(message,history=None,custom=""):
             contents=_gemini_contents(message,history),config=_gemini_config(custom)):
         txt=getattr(chunk,"text","") or ""
         if txt: yield txt
+def gemini_vision(raw,mime,question=""):
+    """Gemini image understanding + OCR. Returns text or None (no key/quota/failure)."""
+    global _last_gemini_error
+    if not os.environ.get("GEMINI_API_KEY"): return None
+    try:
+        from google.genai import types
+        prompt=(question.strip()[:500] or "Describe this image in detail. Transcribe ALL visible text exactly (OCR). Mention objects, people (no identity guessing), colours, layout, and any numbers/dates. If it is a screenshot/document, summarise its content and key points.")
+        r=_gemini_client().models.generate_content(model=gemini_model(),
+            contents=[{"role":"user","parts":[{"text":prompt},{"inline_data":{"mime_type":mime,"data":raw}}]}],
+            config=types.GenerateContentConfig(system_instruction=SERA_PERSONALITY,temperature=0.4,max_output_tokens=int(os.environ.get("GEMINI_MAX_TOKENS","2048"))))
+        txt=(getattr(r,"text","") or "").strip()
+        if txt: _last_gemini_error=None; return txt[:8000]
+        _last_gemini_error="empty"
+    except Exception as e:
+        _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
+    return None
 def _post_json(url,payload,headers=None,timeout=20):
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})})
     with urllib.request.urlopen(req,timeout=timeout) as r: return json.loads(r.read().decode("utf-8","ignore"))
@@ -388,6 +404,7 @@ try:
                 f"Quote key numbers exactly, never invent. Cite as (source: {filename}).\n\nDOCUMENT:\n{ctx}\n\nQUESTION: {question}")
         return gemini_reply(prompt,[]) or llm_reply(prompt,[])
     app.config["SERA_DOC_QA"]=_doc_qa
+    import sera_v3 as _sv3; _sv3.VISION_FN=gemini_vision; app.config["SERA_VISION"]=gemini_vision
 except Exception as _e:
     print("SERA v3 disabled:", _e)
 if __name__=="__main__":

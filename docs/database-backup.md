@@ -36,3 +36,12 @@ pg_restore -d "$SCRATCH_DATABASE_URL" sera-backup-YYYY-MM-DD.dump
   (Neon/Supabase/Render) and migrate. No automated backup exists on the
   free plan — data loss risk if expiry passes without action.
 - Reminder cadence: backup weekly from now; decide provider by 20 Jan 2027.
+
+## Phase 7 (v4.5): in-app backup endpoint
+- `GET /api/account/backup` (logged-in only) downloads `sera-backup.json`:
+  profile, conversations+messages, uploads (extracted text), projects,
+  saved items, memories, notifications. Owner-only, no-store, no passwords.
+- This is a USER-data backup, not a full DB dump. Owner still must do the
+  pg_dump + restore test above before 31 Jan 2027 expiry and decide the
+  next Postgres provider by ~20 Jan 2027.
+- Recommended cadence: download backup weekly; pg_dump before any migration.

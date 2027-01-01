@@ -73,7 +73,7 @@ async function send(message,regen){
    const d=await r.json();t.remove();if(d.conversation_id){window.currentConv=d.conversation_id;localStorage.setItem('seraConv',d.conversation_id)}const reply=d.reply||'Reply raledu bro, malli try chey.';
    const row=add('','bot');await streamText(row,reply);history.push({role:'assistant',content:reply});
    localStorage.setItem('seraHistory',JSON.stringify(history.slice(-30)));renderRecent();
-   if(voiceOn&&'speechSynthesis' in window)speechSynthesis.speak(new SpeechSynthesisUtterance(reply.replace(/[*`#]/g,'')));
+   if(voiceOn)window.seraSpeak(reply);
    _busy=false;return;
   }catch(e){if(e.name==='AbortError'){t.remove();add('⏹ Stopped bro.','bot');_busy=false;return}if(a<2){t.querySelector('.bubble').textContent='⏳ Server waking up… retry chesthunna';await new Promise(s=>setTimeout(s,4000))}}
  }
@@ -92,11 +92,41 @@ document.getElementById('settingsBtn').onclick=()=>send('help');
 const _pb=document.getElementById('profileBtn');if(_pb)_pb.onclick=()=>send('Who are you?');
 document.getElementById('voiceToggle').onclick=e=>{voiceOn=!voiceOn;e.target.textContent=voiceOn?'🔊':'🔇';if(!voiceOn)speechSynthesis.cancel()};
 /* upload handled v3 */
+// --- Voice upgrade: Telugu/English auto, interim transcript, clean TTS ---
+window.seraVoiceLang=localStorage.getItem('seraVoiceLang')||'te-IN';
+window.seraSpeak=text=>{
+ if(!('speechSynthesis' in window))return;
+ speechSynthesis.cancel();
+ const clean=text.replace(/```[\s\S]*?```/g,' code block. ').replace(/!\[[^\]]*\]\([^)]+\)/g,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`#>|]/g,'').replace(/\s+/g,' ').trim().slice(0,1200);
+ if(!clean)return;
+ const u=new SpeechSynthesisUtterance(clean);
+ const telugu=/[\u0C00-\u0C7F]/.test(clean);
+ u.lang=telugu?'te-IN':'en-IN';u.rate=1.0;u.pitch=1.05;
+ const vs=speechSynthesis.getVoices();
+ u.voice=vs.find(v=>v.lang===u.lang&&/female|zira|heera|priya|veena/i.test(v.name))||vs.find(v=>v.lang===u.lang)||vs.find(v=>v.lang.startsWith(u.lang.slice(0,2)))||null;
+ speechSynthesis.speak(u);
+};
+if('speechSynthesis' in window)speechSynthesis.getVoices();
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let _rec=null;
 document.querySelectorAll('[data-mic]').forEach(b=>b.onclick=()=>{
- if(!SR){send('Voice input not supported');return}
- const rec=new SR();rec.lang='en-IN';rec.onresult=e=>send(e.results[0][0].transcript);
- rec.onerror=()=>add('Vinapadaledu bro, malli try chey 🎤','bot');show('chat');rec.start();add('🎤 Listening… matladu bro','bot');
+ if(_rec){_rec.stop();return}
+ if(!SR){add('Voice input ee browser lo ledu bro — Chrome lo try chey 🎤','bot');show('chat');return}
+ const rec=new SR();_rec=rec;
+ rec.lang=window.seraVoiceLang;rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+ let final='';
+ rec.onresult=e=>{
+  let interim='';
+  for(const r of e.results){if(r.isFinal)final+=r[0].transcript;else interim+=r[0].transcript}
+  input.value=(final+interim).trim();
+  input.dispatchEvent(new Event('input'));
+ };
+ rec.onend=()=>{_rec=null;b.classList.remove('listening');const v=input.value.trim();if(v){input.value='';input.dispatchEvent(new Event('input'));send(v)}};
+ rec.onerror=e=>{_rec=null;b.classList.remove('listening');
+  if(e.error==='not-allowed')add('Mic permission ivvu bro 🎤 Browser settings lo allow chey.','bot');
+  else if(e.error!=='aborted')add('Vinapadaledu bro, malli try chey 🎤','bot')};
+ show('chat');b.classList.add('listening');
+ try{rec.start()}catch(_){_rec=null;b.classList.remove('listening')}
 });
 window.currentUser=null;
 function applyAuth(user){window.currentUser=user||null;
@@ -137,7 +167,7 @@ async function streamText(row,text){const b=row.querySelector('.bubble');const w
  const dn=document.createElement('button');dn.className='copy';dn.textContent='👎';dn.onclick=()=>{localStorage.setItem('seraFeedback',JSON.stringify([...JSON.parse(localStorage.getItem('seraFeedback')||'[]'),{text:text.slice(0,80),v:-1}]));dn.textContent='👎 Noted'};
  const rg=document.createElement('button');rg.className='copy';rg.textContent='↻ Regenerate';rg.onclick=()=>{if(lastUser)send(lastUser,true)};
  const sp=document.createElement('button');sp.className='copy';sp.textContent='🔊 Listen';
- sp.onclick=()=>{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[*`#]/g,'')))};
+ sp.onclick=()=>window.seraSpeak(text);
  const fb=v=>{fetch('/api/csrf').then(r=>r.json()).then(d=>fetch('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':d.csrf},body:JSON.stringify({value:v,text:text.slice(0,200)})})).catch(()=>{})};
  up.addEventListener('click',()=>fb(1));dn.addEventListener('click',()=>fb(-1));
  b.append(document.createElement('br'),c,rg,sv,sp,up,dn);}
