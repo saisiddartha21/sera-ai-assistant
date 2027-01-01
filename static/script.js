@@ -3,8 +3,24 @@ const chat=document.getElementById('chat'),input=document.getElementById('input'
 let clientId=localStorage.getItem('seraClient');if(!clientId){clientId='c'+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('seraClient',clientId)}
 let history=JSON.parse(localStorage.getItem('seraHistory')||'[]'),voiceOn=false,lastUser='';
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const md=s=>esc(s).replace(/!\[([^\]]*)\]\((https:[^)]+)\)/g,'<img class="genimg" alt="$1" src="$2" loading="lazy">').replace(/```(\w*)\n([\s\S]*?)```/g,'<div class="codeblock"><button class="copycode" type="button">⧉ Copy code</button><pre><code>$2</code></pre></div>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
-document.addEventListener('click',e=>{const b=e.target.closest('.copycode');if(b){navigator.clipboard?.writeText(b.parentElement.querySelector('code').innerText);b.textContent='✅ Copied';setTimeout(()=>b.textContent='⧉ Copy code',1500)}});
+const md=s=>{let h=esc(s).replace(/!\[([^\]]*)\]\((https:[^)]+)\)/g,'<img class="genimg" alt="$1" src="$2" loading="lazy">')
+ .replace(/```(\w*)\n([\s\S]*?)```/g,'<div class="codeblock"><button class="copycode" type="button">⧉ Copy code</button><button class="previewcode" type="button">👁 Preview</button><pre><code>$2</code></pre></div>')
+ .replace(/\[([^\]]+)\]\((https:[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>')
+ .replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+ // markdown tables -> artifact table
+ h=h.replace(/(\|.+\|\n\|[\s:|-]+\|(?:\n\|.+\|)+)/g,m=>{const rows=m.trim().split('\n').filter((_,i)=>i!==1)
+  .map(r=>r.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim()));
+  return '<div class="tablewrap"><table>'+rows.map((r,i)=>'<tr>'+r.map(c=>i?'<td>'+c+'</td>':'<th>'+c+'</th>').join('')+'</tr>').join('')+'</table></div>'});
+ return h};
+const artifact=document.createElement('div');artifact.className='authmodal';artifact.hidden=true;
+artifact.innerHTML='<div class="authcard artifactcard"><h2>Artifact preview</h2><div id="artifactBody"></div><div class="authrow"><button id="artifactClose">Close</button></div></div>';
+document.body.appendChild(artifact);
+artifact.querySelector('#artifactClose').onclick=()=>artifact.hidden=true;
+document.addEventListener('click',e=>{const pv=e.target.closest('.previewcode');
+ if(pv){const code=pv.parentElement.querySelector('code').innerText;
+  artifact.querySelector('#artifactBody').innerHTML='<pre></pre>';
+  artifact.querySelector('pre').textContent=code;artifact.hidden=false;return}
+ const b=e.target.closest('.copycode');if(b){navigator.clipboard?.writeText(b.parentElement.querySelector('code').innerText);b.textContent='✅ Copied';setTimeout(()=>b.textContent='⧉ Copy code',1500)}});
 function show(view,scroll){
  document.getElementById('homeView').hidden=view!=='home';
  document.getElementById('chatView').hidden=view!=='chat';
@@ -22,6 +38,12 @@ function add(text,who){
   const r=document.createElement('button');r.className='regen';r.textContent='↻ Regenerate';r.onclick=()=>lastUser&&send(lastUser,true);
   row.querySelector('.bubble').append(document.createElement('br'),c,r);
  }
+ if(who==='user'&&text){const ed=document.createElement('button');ed.className='copy';ed.textContent='✏️ Edit';
+  ed.onclick=async()=>{const t=prompt('Edit message',text);if(!t||t===text)return;
+   if(window.currentConv){await getCsrf();const r=await api('/api/conversations/'+window.currentConv+'/branch',
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({edited_message:t})});
+    const d=await r.json();if(d.id){window.currentConv=d.id;localStorage.setItem('seraConv',d.id)}}
+   send(t)};row.querySelector('.bubble').append(document.createElement('br'),ed)}
  chat.appendChild(row);chat.scrollTop=chat.scrollHeight;return row;
 }
 function renderRecent(){
@@ -47,7 +69,9 @@ async function send(message,regen){
    return;
   }catch(e){if(a<2){t.querySelector('.bubble').textContent='⏳ Server waking up… retry chesthunna';await new Promise(s=>setTimeout(s,4000))}}
  }
- t.remove();add('Server slow ga undi bro 😅 30 seconds tarvata malli "hi" pampu!','bot');
+ t.remove();const er=add('Server slow ga undi bro 😅','bot');
+ const rt=document.createElement('button');rt.className='copy';rt.textContent='↻ Retry';
+ rt.onclick=()=>send(message,true);er.querySelector('.bubble').append(document.createElement('br'),rt);
 }
 document.getElementById('heroForm').addEventListener('submit',e=>{e.preventDefault();const v=document.getElementById('heroInput').value.trim();if(v){document.getElementById('heroInput').value='';send(v)}});
 document.getElementById('form').addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim();if(v){input.value='';send(v)}});
@@ -91,7 +115,11 @@ async function streamText(row,text){const b=row.querySelector('.bubble');const w
  const sv=document.createElement('button');sv.className='copy';sv.textContent='🔖 Save';sv.onclick=()=>{const lib=JSON.parse(localStorage.getItem('seraLibrary')||'[]');lib.push({text,at:Date.now()});localStorage.setItem('seraLibrary',JSON.stringify(lib));sv.textContent='✅ Saved'};
  const up=document.createElement('button');up.className='copy';up.textContent='👍';up.onclick=()=>{localStorage.setItem('seraFeedback',JSON.stringify([...JSON.parse(localStorage.getItem('seraFeedback')||'[]'),{text:text.slice(0,80),v:1}]));up.textContent='👍 Thanks'};
  const dn=document.createElement('button');dn.className='copy';dn.textContent='👎';dn.onclick=()=>{localStorage.setItem('seraFeedback',JSON.stringify([...JSON.parse(localStorage.getItem('seraFeedback')||'[]'),{text:text.slice(0,80),v:-1}]));dn.textContent='👎 Noted'};
- b.append(document.createElement('br'),c,sv,up,dn);}
+ const sp=document.createElement('button');sp.className='copy';sp.textContent='🔊 Listen';
+ sp.onclick=()=>{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[*`#]/g,'')))};
+ const fb=v=>{fetch('/api/csrf').then(r=>r.json()).then(d=>fetch('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':d.csrf},body:JSON.stringify({value:v,text:text.slice(0,200)})})).catch(()=>{})};
+ up.addEventListener('click',()=>fb(1));dn.addEventListener('click',()=>fb(-1));
+ b.append(document.createElement('br'),c,sv,sp,up,dn);}
 (function toolbar(){
  const bar=document.createElement('div');bar.className='toolbar';
  bar.innerHTML='<button id="tbExport">⬇ Export chat</button><button id="tbTheme">🌙 Theme</button><button id="tbLibrary">🔖 Library</button><button id="tbProject">📁 Save project</button><button id="tbPlans">👑 Plans</button><input id="tbSearch" placeholder="Search history…">';
@@ -200,4 +228,29 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
   wave.classList.add('listening');setTimeout(()=>wave.classList.remove('listening'),6000);
   document.querySelector('#form [data-mic]')?.click();
  });
+})();
+
+// --- Advanced: custom instructions, export/delete, shortcuts/a11y ---
+(function advanced(){
+ const bar=document.createElement('div');bar.className='toolbar';
+ bar.innerHTML='<button id="advCustom">⚙️ Custom instructions</button><button id="advExport">⬇ Export my data</button><button id="advDelete">🗑 Delete account/data</button>';
+ actionPanel.appendChild(bar);
+ bar.querySelector('#advCustom').onclick=async()=>{
+  const cur=await (await fetch('/api/custom-instructions')).json();
+  const v=prompt('SERA ela reply ivvali? Example: short ga Tanglish lo cheppu',cur.custom_instructions||'');
+  if(v===null)return;await getCsrf();
+  await api('/api/custom-instructions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({custom_instructions:v})});
+  show('chat');add('⚙️ Custom instructions save chesa bro.','bot')};
+ bar.querySelector('#advExport').onclick=()=>{location.href='/api/account/export'};
+ bar.querySelector('#advDelete').onclick=async()=>{
+  if(!confirm('Nee chats/files anni delete avthayi. Sure aa?'))return;
+  const pw=prompt('Login ayunte password, guest ayunte empty vadulu')||'';
+  await getCsrf();const r=await api('/api/account',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
+  const d=await r.json();show('chat');add(r.ok?'🗑 Data delete chesa bro.':('Delete fail: '+(d.error||r.status)),'bot');
+  if(r.ok){history=[];window.currentConv=null;localStorage.clear()}};
+ document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();document.getElementById('newChat').click()}
+  if((e.ctrlKey||e.metaKey)&&e.key==='/'){e.preventDefault();show('chat');input.focus()}
+ });
+ input.setAttribute('aria-label','Message SERA');chat.setAttribute('role','log');chat.setAttribute('aria-live','polite');
 })();

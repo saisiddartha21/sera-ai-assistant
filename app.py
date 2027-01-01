@@ -3,7 +3,9 @@ Local brain (greetings, Tanglish, coding, GK, math, tasks/notes) +
 Google Gemini (google-genai SDK, GEMINI_API_KEY) primary when configured +
 free-provider fallback. Honest: free tiers can rate-limit.
 """
-import ast, json, operator, os, random, re, time, urllib.request, urllib.parse
+import ast, json, logging, operator, os, random, re, time, urllib.request, urllib.parse
+logging.basicConfig(level=os.environ.get("LOG_LEVEL","INFO"),format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log=logging.getLogger("sera")
 from collections import defaultdict, deque
 from datetime import datetime, timezone, timedelta
 from flask import Flask, jsonify, render_template, request
@@ -101,40 +103,42 @@ def _gemini_client():
     from google.genai import types
     return genai.Client(api_key=os.environ["GEMINI_API_KEY"],
                         http_options=types.HttpOptions(timeout=30000))
-def _gemini_config():
+def _system_prompt(custom=""):
+    return SERA_PERSONALITY+(("\nUser custom instructions (follow unless unsafe): "+custom[:1000]) if custom else "")
+def _gemini_config(custom=""):
     from google.genai import types
-    return types.GenerateContentConfig(system_instruction=SERA_PERSONALITY,temperature=0.7,max_output_tokens=2048)
-def gemini_reply(message,history=None):
+    return types.GenerateContentConfig(system_instruction=_system_prompt(custom),temperature=0.7,max_output_tokens=2048)
+def gemini_reply(message,history=None,custom=""):
     """Official google-genai SDK. Returns text or None; quota errors recorded, never exposes key."""
     global _last_gemini_error
     if not os.environ.get("GEMINI_API_KEY") or os.environ.get("SERA_DISABLE_LLM")=="1" and not os.environ.get("GEMINI_API_KEY"): return None
     try:
         r=_gemini_client().models.generate_content(model=gemini_model(),
-            contents=_gemini_contents(message,history),config=_gemini_config())
+            contents=_gemini_contents(message,history),config=_gemini_config(custom))
         txt=(getattr(r,"text","") or "").strip()
         if txt: _last_gemini_error=None; return txt[:8000]
         _last_gemini_error="empty"
     except Exception as e:
         _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
     return None
-def gemini_stream(message,history=None):
+def gemini_stream(message,history=None,custom=""):
     """Yield real Gemini tokens. Raises on failure so caller can fall back."""
     client=_gemini_client()
     for chunk in client.models.generate_content_stream(model=gemini_model(),
-            contents=_gemini_contents(message,history),config=_gemini_config()):
+            contents=_gemini_contents(message,history),config=_gemini_config(custom)):
         txt=getattr(chunk,"text","") or ""
         if txt: yield txt
 def _post_json(url,payload,headers=None,timeout=20):
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})})
     with urllib.request.urlopen(req,timeout=timeout) as r: return json.loads(r.read().decode("utf-8","ignore"))
-def llm_reply(message,history):
+def llm_reply(message,history,custom=""):
     """Provider chain: Gemini SDK (primary) -> Groq/OpenAI keys -> Kilo/LLM7/Pollinations free. Cache+retry."""
     if os.environ.get("SERA_DISABLE_LLM")=="1" and not os.environ.get("GEMINI_API_KEY"): return None
     cache_key=message.strip().lower()[:300]
     if cache_key in _llm_cache and time.time()-_llm_cache[cache_key][0]<3600: return _llm_cache[cache_key][1]
-    g=gemini_reply(message,history)
+    g=gemini_reply(message,history,custom)
     if g: _llm_cache[cache_key]=(time.time(),g); return g
-    system=SERA_PERSONALITY
+    system=_system_prompt(custom)
     msgs=[{"role":"system","content":system}]+(history or [])[-6:]+[{"role":"user","content":message}]
     providers=[]
     if os.environ.get("GROQ_API_KEY"): providers.append(("https://api.groq.com/openai/v1/chat/completions",os.environ.get("GROQ_MODEL","llama-3.3-70b-versatile"),{"Authorization":"Bearer "+os.environ["GROQ_API_KEY"]}))
@@ -156,7 +160,7 @@ def llm_reply(message,history):
     except Exception: pass
     return None
 
-def reply(message,history=None,client="default"):
+def reply(message,history=None,client="default",custom=""):
     client=re.sub(r"[^A-Za-z0-9_-]","",str(client))[:64] or "default"
     raw=message.strip(); msg=" "+raw.lower().strip(" .!?")+" "; _all=load_data(); data=_all.setdefault(client,{"tasks":[],"notes":[]}) if "tasks" not in _all else _all
     tanglish=any(w in msg for w in [" bro"," chey"," enti"," ela "," unnav"," cheppu"," kavali"," avna"," sare"])
@@ -231,7 +235,7 @@ def reply(message,history=None,client="default"):
             web=_research(topic)
             if web: return web
         except Exception: pass
-        ai=llm_reply(f"Research brief on {topic}: overview, key points, pros/cons, conclusion. Concise.",history)
+        ai=llm_reply(f"Research brief on {topic}: overview, key points, pros/cons, conclusion. Concise.",history,custom)
         return ai or f"🔎 **Research: {topic}**\n• Overview: {topic} gurinchi basic idea\n• Key points: definition, uses, examples\n• Next: specific question adugu bro, deep ga cheptha. (Free AI busy unte local outline matrame)"
     if any(p in msg for p in ["write email","write an email","email to"]):
         return "✍️ **Email draft:**\n\nSubject: Regarding [Topic]\n\nRespected Sir/Madam,\n\nI hope you are well. I am writing regarding [your point]. Kindly let me know the next steps.\n\nThank you,\nMarripelli Sai Siddartha"
@@ -249,13 +253,13 @@ def reply(message,history=None,client="default"):
         if k in msg and any(w in msg for w in ["code","program","write","python","sql","example","chey"]): return f"Idigo bro **{k}** code:\n{v}"
     for k,v in sorted(KNOWLEDGE.items(),key=lambda x:-len(x[0])):
         if k.strip() and len(raw.split())<=6 and re.search(r"\b"+re.escape(k.strip())+r"\b",msg): return v
-    ai=llm_reply(raw,history)
+    ai=llm_reply(raw,history,custom)
     if ai: return ai
     if raw.endswith("?") or msg.strip().split()[0:1] and msg.strip().split()[0] in ("what","why","how","when","where","who","enti","ela","enduku"):
         return ("Bro, Gemini free quota ippudu full ayindi 😅 Konchem wait chesi malli adugu. Meanwhile coding/math/tasks immediate ga chestha 💜" if _last_gemini_error=="quota" else f"Bro, **{raw[:100]}** — AI providers anni ippudu busy unnayi, 30 seconds wait chesi malli adugu. Meanwhile coding/math/tasks immediate ga chestha 💜")
     return f"Ardham ayindi bro: **{raw[:100]}**. Deeni gurinchi inka detail cheppu, leka question ga adugu — full ga explain chestha. `help` type chesthe na features chupistha 💜"
 
-def stream_reply(message,history=None,client="default"):
+def stream_reply(message,history=None,client="default",custom=""):
     """Yield tokens: real Gemini stream for open questions, local brain otherwise/fallback."""
     raw=message.strip()
     local_markers=("calculate","add task","show tasks","joke","generate image","create image","summarize","research on","write email","doc:")
@@ -263,13 +267,13 @@ def stream_reply(message,history=None,client="default"):
     if not is_local and os.environ.get("GEMINI_API_KEY"):
         try:
             got=False
-            for tok in gemini_stream(raw,history):
+            for tok in gemini_stream(raw,history,custom):
                 got=True; yield tok
             if got: return
         except Exception as e:
             global _last_gemini_error
             _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
-    text=reply(raw,history,client)
+    text=reply(raw,history,client,custom)
     for w in re.findall(r"\S+\s*",text): yield w
 @app.route("/")
 def index(): return render_template("index.html")
@@ -295,7 +299,11 @@ def chat():
             _u=_db().query(_Up).filter_by(owner=_ok()).order_by(_Up.id.desc()).first()
             out=_da(_u.text or "",message[4:]) if _u else "Mundu document upload chey bro 📎"
         except Exception: out=None
-    if out is None: out=reply(message,hist,p.get("client","default"))
+    if out is None:
+        custom=""
+        try: custom=app.config.get("SERA_CUSTOM",lambda:"")() or ""
+        except Exception: pass
+        out=reply(message,hist,p.get("client","default"),custom)
     cid=None
     try: cid=app.config["SERA_PERSIST"](message,out,p.get("conversation_id"))
     except Exception: pass
@@ -307,7 +315,7 @@ def tasks():
 @app.route("/api/usage")
 def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"gemini" if os.environ.get("GEMINI_API_KEY") else "free-fallback","gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 @app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.1","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.2","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 try:
     from sera_v3 import register as _register_v3
     _register_v3(app, reply, rate_ok, stream_reply)

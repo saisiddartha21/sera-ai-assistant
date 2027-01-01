@@ -1,7 +1,9 @@
 """SERA v3: DB, auth, uploads, research, SSE, projects/library/usage.
 SQLite locally; PostgreSQL when DATABASE_URL set (Render). Secrets server-side only.
 """
-import hashlib, html, io, json, os, re, secrets, time, urllib.parse, urllib.request
+import hashlib, html, io, json, logging, os, re, secrets, struct, time, urllib.parse, urllib.request, zipfile
+import xml.etree.ElementTree as ET
+log=logging.getLogger("sera")
 from datetime import datetime, timezone, timedelta
 from flask import jsonify, request, session, Response, stream_with_context
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -121,9 +123,23 @@ def extract_upload(filename,raw):
         return "pdf",summarize_text(text),text
     if ext in ("txt","md"):
         text=raw.decode("utf-8","ignore")[:60000]; return "text",summarize_text(text),text
+    if ext=="docx":
+        try:
+            z=zipfile.ZipFile(io.BytesIO(raw)); root=ET.fromstring(z.read("word/document.xml"))
+            ns="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            paras=["".join(t.text or "" for t in para.iter(ns+"t")) for para in root.iter(ns+"p")]
+            text="\n".join(x for x in paras if x.strip())[:60000]
+        except Exception: raise ValueError("DOCX read avvaledu bro, file corrupt ayundachu.")
+        return "docx",summarize_text(text),text
     if ext in ("png","jpg","jpeg","webp","gif"):
-        return "image",f"🖼️ Image **{filename}** library lo save chesa ({len(raw)//1024} KB). Vision analysis inka ledu, honest ga.", ""
-    raise ValueError("Unsupported file type. CSV, Excel, PDF, TXT, MD, image matrame.")
+        dims=""
+        try:
+            if ext=="png" and raw[:8]==b"\x89PNG\r\n\x1a\n":
+                w,h=struct.unpack(">II",raw[16:24]); dims=f" {w}×{h}px,"
+            elif ext=="gif": w,h=struct.unpack("<HH",raw[6:10]); dims=f" {w}×{h}px,"
+        except Exception: pass
+        return "image",f"🖼️ Image **{filename}** library lo save chesa ({len(raw)//1024} KB,{dims}). Vision/OCR inka ledu, honest ga. Gemini key unte future lo image understanding.", ""
+    raise ValueError("Unsupported file type. CSV, Excel, PDF, DOCX, TXT, MD, image matrame.")
 
 def summarize_text(text):
     if not text.strip(): return "📄 Text extract avvaledu bro (scanned PDF ayundachu)."
@@ -217,7 +233,7 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         if (e:=need_csrf()): return e
         if not session.get("uid"): return jsonify({"error":"Login kavali"}),401
         s=db(); u=s.get(User,session["uid"]); p=request.get_json(silent=True) or {}
-        cur=json.loads(u.settings or "{}"); cur.update({k:p[k] for k in ("theme","voice","name") if k in p})
+        cur=json.loads(u.settings or "{}"); cur.update({k:str(p[k])[:1000] for k in ("theme","voice","name","custom_instructions") if k in p})
         if p.get("name"): u.name=str(p["name"])[:120]
         u.settings=json.dumps(cur); s.commit(); return jsonify({"ok":True,"settings":cur})
 
@@ -277,12 +293,15 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         def gen():
             parts=[]
             try:
-                tokens=stream_fn(message,hist,owner_key()) if stream_fn else [reply_fn(message,hist,owner_key())]
+                custom=""
+                try: custom=app.config.get("SERA_CUSTOM",lambda:"")() or ""
+                except Exception: pass
+                tokens=stream_fn(message,hist,owner_key(),custom) if stream_fn else [reply_fn(message,hist,owner_key(),custom)]
                 for tok in tokens:
                     parts.append(tok); yield "data: "+json.dumps({"token":tok})+"\n\n"
             except Exception:
                 if not parts:
-                    text=reply_fn(message,hist,owner_key()); parts.append(text)
+                    text=reply_fn(message,hist,owner_key(),custom); parts.append(text)
                     yield "data: "+json.dumps({"token":text})+"\n\n"
             cid=persist(message,"".join(parts),conv_id)
             yield "data: "+json.dumps({"done":True,"conversation_id":cid})+"\n\n"
@@ -364,4 +383,76 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         if not topic: return jsonify({"error":"topic kavali"}),400
         out=research(topic); log_usage("research")
         return jsonify({"result":out or "Research sources dorakaledu bro, web search fail ayindi. Malli try chey."})
+    @app.route("/api/custom-instructions",methods=["GET","POST"])
+    def custom_instructions():
+        if request.method=="GET":
+            if session.get("uid"):
+                u=db().get(User,session["uid"]); cur=json.loads(u.settings or "{}") if u else {}
+                return jsonify({"custom_instructions":cur.get("custom_instructions","")})
+            return jsonify({"custom_instructions":session.get("custom_instructions","")})
+        if (e:=need_csrf()): return e
+        val=str((request.get_json(silent=True) or {}).get("custom_instructions",""))[:1000]
+        if session.get("uid"):
+            s=db(); u=s.get(User,session["uid"]); cur=json.loads(u.settings or "{}")
+            cur["custom_instructions"]=val; u.settings=json.dumps(cur); s.commit()
+        else: session["custom_instructions"]=val
+        return jsonify({"ok":True})
+    app.config["SERA_CUSTOM"]=lambda: (json.loads(db().get(User,session["uid"]).settings or "{}").get("custom_instructions","")
+        if session.get("uid") and db().get(User,session["uid"]) else session.get("custom_instructions",""))
+    @app.route("/api/conversations/<int:cid>/branch",methods=["POST"])
+    def branch_conversation(cid):
+        """Edit/branch: copy messages up to index into new conversation; optional edited user message replaces that point."""
+        if (e:=need_csrf()): return e
+        p=request.get_json(silent=True) or {}; s=db()
+        c=s.query(Conversation).filter_by(id=cid,owner=owner_key()).first()
+        if not c: return jsonify({"error":"Not found"}),404
+        msgs=s.query(Message).filter_by(conv_id=cid).order_by(Message.id).all()
+        idx=p.get("message_index"); edited=str(p.get("edited_message","")).strip()[:2000]
+        keep=msgs if idx is None else msgs[:max(0,min(int(idx),len(msgs)))]
+        nc=Conversation(owner=owner_key(),title=(c.title+" (branch)")[:200]); s.add(nc); s.flush()
+        for m in keep: s.add(Message(conv_id=nc.id,role=m.role,content=m.content))
+        if edited: s.add(Message(conv_id=nc.id,role="user",content=edited))
+        s.commit(); log.info("branch conv=%s new=%s",cid,nc.id)
+        return jsonify({"ok":True,"id":nc.id,"title":nc.title,"edited_message":edited or None})
+    @app.route("/api/feedback",methods=["POST"])
+    def feedback():
+        if (e:=need_csrf()): return e
+        p=request.get_json(silent=True) or {}; v=p.get("value")
+        if v not in (1,-1): return jsonify({"error":"value 1 or -1"}),400
+        s=db(); s.add(Saved(owner=owner_key(),kind="feedback",title=str(v),content=str(p.get("text",""))[:500]))
+        s.add(Usage(owner=owner_key(),action="feedback_up" if v==1 else "feedback_down")); s.commit()
+        return jsonify({"ok":True})
+    @app.route("/api/account/export")
+    def account_export():
+        s=db(); owner=owner_key()
+        convs=s.query(Conversation).filter_by(owner=owner).all()
+        data={"owner":owner,"conversations":[{"id":c.id,"title":c.title,
+            "messages":[{"role":m.role,"content":m.content} for m in s.query(Message).filter_by(conv_id=c.id).order_by(Message.id).all()]} for c in convs],
+            "uploads":[{"filename":u.filename,"kind":u.kind,"summary":u.summary} for u in s.query(Upload).filter_by(owner=owner).all()],
+            "saved":[{"kind":x.kind,"title":x.title,"content":x.content} for x in s.query(Saved).filter_by(owner=owner).all()]}
+        return Response(json.dumps(data,indent=2),mimetype="application/json",
+            headers={"Content-Disposition":"attachment; filename=sera-export.json"})
+    @app.route("/api/account",methods=["DELETE"])
+    def account_delete():
+        if (e:=need_csrf()): return e
+        s=db(); owner=owner_key()
+        if session.get("uid"):
+            u=s.get(User,session["uid"]); pw=str((request.get_json(silent=True) or {}).get("password",""))
+            if not u or not check_password_hash(u.pw,pw): return jsonify({"error":"Password confirm chey"}),401
+        for c in s.query(Conversation).filter_by(owner=owner).all():
+            s.query(Message).filter_by(conv_id=c.id).delete(); s.delete(c)
+        for model in (Upload,Project,Saved,Notification,Usage):
+            s.query(model).filter_by(owner=owner).delete()
+        if session.get("uid"):
+            u=s.get(User,session["uid"])
+            if u: s.delete(u)
+            session.pop("uid",None)
+        s.commit(); log.info("account deleted owner=%s",owner)
+        return jsonify({"ok":True})
+    @app.errorhandler(404)
+    def nf(e): return (jsonify({"error":"Not found"}),404) if request.path.startswith("/api/") else ("Not found",404)
+    @app.errorhandler(500)
+    def err500(e):
+        log.exception("500 %s",request.path)
+        return (jsonify({"error":"Server error bro, malli try chey."}),500) if request.path.startswith("/api/") else ("Server error",500)
     return db_kind
