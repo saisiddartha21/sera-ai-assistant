@@ -145,3 +145,31 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
   }catch(err){add('Upload fail bro, malli try chey.','bot')}
  }));
 })();
+
+// --- Mobile drawer + clean composer (ChatGPT-style structure, SERA brand) ---
+(function drawerUi(){
+ const drawer=document.getElementById('drawer'),scrim=document.getElementById('scrim'),ham=document.getElementById('hamburger');
+ const open=()=>{drawer.classList.add('open');scrim.hidden=false;ham.setAttribute('aria-expanded','true')};
+ const close=()=>{drawer.classList.remove('open');scrim.hidden=true;ham.setAttribute('aria-expanded','false')};
+ ham?.addEventListener('click',open);
+ document.getElementById('drawerClose')?.addEventListener('click',close);
+ scrim?.addEventListener('click',close);
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+ drawer?.querySelectorAll('button').forEach(b=>b.addEventListener('click',close));
+ document.querySelectorAll('.js-newchat').forEach(b=>b.addEventListener('click',()=>{close();document.getElementById('newChat').click()}));
+ document.querySelectorAll('[data-proxy]').forEach(b=>b.addEventListener('click',()=>{close();document.getElementById(b.dataset.proxy)?.click()}));
+ document.getElementById('drawerSettings')?.addEventListener('click',()=>send('help'));
+ // send button appears when typing, wave button when empty
+ const form=document.getElementById('form');
+ const sync=()=>{form.classList.toggle('has-text',!!input.value.trim());
+  input.style.height='auto';input.style.height=Math.min(input.scrollHeight,120)+'px'};
+ input.addEventListener('input',sync);sync();
+ form.addEventListener('submit',()=>setTimeout(sync,0));
+ // voice wave: voice replies on + listen
+ const wave=document.getElementById('waveBtn');
+ wave?.addEventListener('click',()=>{
+  voiceOn=true;const vt=document.getElementById('voiceToggle');if(vt)vt.textContent='🔊';
+  wave.classList.add('listening');setTimeout(()=>wave.classList.remove('listening'),6000);
+  document.querySelector('#form [data-mic]')?.click();
+ });
+})();

@@ -87,3 +87,52 @@ body.dark .action-panel,body.dark .action-toggle{background:#23234a;border-color
  .bubble{max-width:84%}
  .top{gap:8px}.iconbtn{width:40px;height:40px;flex:none;display:grid;place-items:center;font-size:16px}
 }
+
+/* ChatGPT-style mobile: hamburger drawer, clean composer (white-lavender brand) */
+.hamburger,.upgrade-pill,.newchat-icon,.drawer,.scrim{display:none}
+.attach.plus{font-size:22px;font-weight:500;width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:50%;color:var(--text)}
+.attach.plus:hover{background:var(--lav)}
+.micbtn{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:50%}
+.micbtn:hover{background:var(--lav);color:var(--purple)}
+.wavebtn{width:42px;height:42px;flex:none;border:0;border-radius:50%;background:var(--purple);color:#fff;display:flex;align-items:center;justify-content:center;gap:2.5px;cursor:pointer;box-shadow:0 8px 20px rgba(81,70,229,.35)}
+.wavebtn span{width:3px;border-radius:2px;background:#fff}
+.wavebtn span:nth-child(1){height:9px}.wavebtn span:nth-child(2){height:17px}.wavebtn span:nth-child(3){height:12px}.wavebtn span:nth-child(4){height:7px}
+.wavebtn.listening{animation:pulse 1s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(81,70,229,.18)}}
+.chatprompt .sendbtn{display:none}
+.chatprompt.has-text .sendbtn{display:grid;place-items:center}
+.chatprompt.has-text .wavebtn{display:none}
+.chatprompt textarea{max-height:120px;line-height:1.45;padding:8px 0}
+@media(max-width:820px){
+ main{padding:12px 16px 18px}
+ .top{gap:10px;min-height:48px}
+ .hamburger{display:flex;flex-direction:column;justify-content:center;gap:5px;width:42px;height:42px;flex:none;border:1px solid var(--border);border-radius:50%;background:#fff;cursor:pointer;padding:0 12px}
+ .hamburger span{display:block;height:2px;border-radius:2px;background:var(--text)}
+ .hamburger span:nth-child(2){width:70%}
+ .mbrand{margin-right:auto}
+ .top .iconbtn{display:none}
+ .upgrade-pill{display:block;border:1px solid var(--border);background:var(--lav);color:var(--purple);font:700 13px Inter;border-radius:999px;padding:10px 14px;cursor:pointer}
+ .newchat-icon{display:grid;place-items:center;width:42px;height:42px;flex:none;border:1px solid var(--border);border-radius:50%;background:#fff;color:var(--text);font-size:17px;cursor:pointer}
+ .bottomnav,.action-dock{display:none!important}
+ #chatView{height:calc(100dvh - 128px)}
+ .chatprompt{position:sticky;bottom:0;border-radius:28px;padding:6px 6px 6px 8px;gap:4px}
+ .foot{padding:6px 8px 0;text-align:center}
+ .scrim{display:block;position:fixed;inset:0;background:rgba(23,24,43,.42);z-index:70}
+ .scrim[hidden]{display:none}
+ .drawer{display:flex;flex-direction:column;gap:14px;position:fixed;top:0;left:0;bottom:0;width:min(82vw,320px);background:#fff;z-index:71;padding:20px 16px calc(16px + env(safe-area-inset-bottom));transform:translateX(-105%);transition:transform .25s ease;box-shadow:24px 0 60px rgba(23,24,43,.18);overflow-y:auto}
+ .drawer.open{transform:none}
+ .drawer-head{display:flex;align-items:center;gap:9px;font-size:19px}
+ .drawer-head img{width:36px;height:36px;object-fit:contain}
+ .drawer-head span{color:var(--purple)}
+ .drawer-close{margin-left:auto;width:38px;height:38px;border:1px solid var(--border);border-radius:50%;background:#fff;cursor:pointer}
+ .drawer-new{background:var(--purple);color:#fff;border:0;padding:13px;border-radius:14px;font-weight:700;cursor:pointer;font-size:15px}
+ .drawer-nav{display:grid;gap:4px}
+ .drawer-nav button{border:0;background:none;text-align:left;padding:12px 13px;border-radius:12px;font:500 15px Inter;color:var(--text);cursor:pointer}
+ .drawer-nav button:hover,.drawer-nav button:active{background:var(--lav);color:var(--purple)}
+ .drawer-div{height:1px;background:var(--border)}
+ .drawer-profile{display:flex;align-items:center;gap:10px;margin-top:auto;padding-top:14px;border-top:1px solid var(--border)}
+ .drawer-profile small{display:block;color:var(--sec)}
+ body.dark .drawer,body.dark .hamburger,body.dark .newchat-icon,body.dark .drawer-close{background:#23234a;color:#eee;border-color:#3a3a6e}
+ body.dark .hamburger span{background:#eee}
+ body.dark .drawer-nav button{color:#eee}
+}
