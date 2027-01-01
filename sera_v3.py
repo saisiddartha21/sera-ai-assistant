@@ -139,7 +139,14 @@ def doc_answer(text,question):
     best=[s.strip() for s in scored[:3] if s.strip() and words & set(re.findall(r"[a-z]{3,}",s.lower()))]
     return ("📄 **Document nunchi:**\n"+"\n".join("- "+b[:400] for b in best)) if best else "Document lo aa answer dorakaledu bro."
 
-def register(app, reply_fn, rate_ok):
+def get_history(conv_id,limit=12):
+    """DB conversation context for current owner only."""
+    s=db(); c=s.query(Conversation).filter_by(id=conv_id,owner=owner_key()).first()
+    if not c: return []
+    msgs=s.query(Message).filter_by(conv_id=c.id).order_by(Message.id.desc()).limit(limit).all()
+    return [{"role":m.role,"content":m.content} for m in reversed(msgs)]
+
+def register(app, reply_fn, rate_ok, stream_fn=None):
     app.secret_key=os.environ.get("SECRET_KEY") or os.environ.get("AUTH_SECRET") or "sera-dev-only-change-me"
     app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),
@@ -235,7 +242,9 @@ def register(app, reply_fn, rate_ok):
     def conversations():
         q=request.args.get("q","").strip(); s=db()
         rows=s.query(Conversation).filter_by(owner=owner_key()).order_by(Conversation.id.desc()).limit(50).all()
-        if q: rows=[r for r in rows if q.lower() in r.title.lower()]
+        if q:
+            ids={m.conv_id for m in s.query(Message).filter(Message.content.ilike(f"%{q}%")).limit(200).all()}
+            rows=[r for r in rows if q.lower() in r.title.lower() or r.id in ids]
         return jsonify([{"id":r.id,"title":r.title} for r in rows])
     @app.route("/api/conversations/<int:cid>")
     def conversation(cid):
@@ -243,6 +252,14 @@ def register(app, reply_fn, rate_ok):
         if not c: return jsonify({"error":"Not found"}),404
         msgs=s.query(Message).filter_by(conv_id=cid).order_by(Message.id).all()
         return jsonify({"id":c.id,"title":c.title,"messages":[{"role":m.role,"content":m.content} for m in msgs]})
+    @app.route("/api/conversations/<int:cid>",methods=["PATCH"])
+    def rename_conversation(cid):
+        if (e:=need_csrf()): return e
+        title=str((request.get_json(silent=True) or {}).get("title","")).strip()[:200]
+        if not title: return jsonify({"error":"title kavali"}),400
+        s=db(); c=s.query(Conversation).filter_by(id=cid,owner=owner_key()).first()
+        if not c: return jsonify({"error":"Not found"}),404
+        c.title=title; s.commit(); return jsonify({"ok":True,"id":c.id,"title":c.title})
     @app.route("/api/conversations/<int:cid>",methods=["DELETE"])
     def del_conversation(cid):
         if (e:=need_csrf()): return e
@@ -255,10 +272,19 @@ def register(app, reply_fn, rate_ok):
         message=request.args.get("message","").strip()[:2000]
         if not message: return jsonify({"error":"message kavali"}),400
         if not rate_ok("stream:"+(request.remote_addr or "?")): return jsonify({"error":"rate limit"}),429
-        text=reply_fn(message,[],owner_key()); cid=persist(message,text)
+        conv_id=request.args.get("conversation_id",type=int)
+        hist=get_history(conv_id) if conv_id else []
         def gen():
-            for w in re.findall(r"\S+\s*",text):
-                yield "data: "+json.dumps({"token":w})+"\n\n"; time.sleep(0.01)
+            parts=[]
+            try:
+                tokens=stream_fn(message,hist,owner_key()) if stream_fn else [reply_fn(message,hist,owner_key())]
+                for tok in tokens:
+                    parts.append(tok); yield "data: "+json.dumps({"token":tok})+"\n\n"
+            except Exception:
+                if not parts:
+                    text=reply_fn(message,hist,owner_key()); parts.append(text)
+                    yield "data: "+json.dumps({"token":text})+"\n\n"
+            cid=persist(message,"".join(parts),conv_id)
             yield "data: "+json.dumps({"done":True,"conversation_id":cid})+"\n\n"
         return Response(stream_with_context(gen()),mimetype="text/event-stream",
                         headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})

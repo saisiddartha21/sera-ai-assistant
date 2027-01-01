@@ -136,3 +136,5 @@ body.dark .action-panel,body.dark .action-toggle{background:#23234a;border-color
  body.dark .hamburger span{background:#eee}
  body.dark .drawer-nav button{color:#eee}
 }
+
+.codeblock{position:relative;margin:8px 0}.codeblock pre{overflow:auto}.copycode{position:absolute;top:6px;right:6px;z-index:2;border:1px solid var(--border,#E9EAF2);background:#fff;color:#5146E5;border-radius:8px;padding:4px 8px;font-size:12px;cursor:pointer}.convrow{display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap}

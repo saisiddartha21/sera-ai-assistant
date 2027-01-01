@@ -11,7 +11,7 @@
 - Honest placeholders: image generation (prompt help only), file upload (name only), login/signup (none), Go Pro (no payment)
 - Voice input/output (Web Speech API, Chrome)
 - Local brain: greetings/Tanglish, coding templates, GK, math (safe AST), tasks/notes, jokes, study/interview/resume help — always replies instantly, even for "hi"
-- Free LLM: Pollinations text API (no key) with 14s timeout + local fallback. **Honest:** free API can rate-limit/be busy; it is not Muse-level. Set `OPENAI_API_KEY` env on Render for full LLM power.
+- **Gemini primary:** official `google-genai` SDK when `GEMINI_API_KEY` is set (model `GEMINI_MODEL`, default `gemini-2.5-flash`), streaming + DB conversation context + SERA personality. Without a key, free providers (Kilo/LLM7/Pollinations) + local brain fallback. **Honest:** free tiers can rate-limit/quota; friendly message shown, never fake.
 - Cold-start handling: health ping, typing state, auto-retry (Render free spins down)
 
 ## Run
@@ -20,7 +20,7 @@ pip install -r requirements.txt
 python app.py   # http://127.0.0.1:5000
 python -m pytest tests/ -v
 ```
-Render: `render.yaml` included; build `pip install -r requirements.txt`, start `gunicorn app:app --bind 0.0.0.0:$PORT`. Free tier spins down (50s+ cold start) and disk is ephemeral — tasks/notes do not persist across restarts. Set `OPENAI_API_KEY` for reliable LLM; without it free Pollinations may rate-limit and user messages go to that third-party API.
+Render: `render.yaml` included; build `pip install -r requirements.txt`, start `gunicorn app:app --bind 0.0.0.0:$PORT`. Free tier spins down (50s+ cold start) and disk is ephemeral — tasks/notes do not persist across restarts. Set `GEMINI_API_KEY` (free from aistudio.google.com/apikey) in Render Environment for Gemini; never commit/paste the key in chat. Without it free providers may rate-limit and user messages go to those third-party APIs.
 
 Built by **Marripelli Sai Siddartha** · github.com/saisiddartha21
 
@@ -32,4 +32,4 @@ document summary + QA, images to library), research with web citations
 (DuckDuckGo), projects/library/usage/notifications/plans (Pro coming soon, no
 fake payment). Password recovery: token flow built; email provider not yet
 configured, so reset links are not emailed (honest limitation).
-Env: SECRET_KEY, DATABASE_URL, optional OPENAI_API_KEY.
+Env: SECRET_KEY, DATABASE_URL, GEMINI_API_KEY, GEMINI_MODEL (optional, default gemini-2.5-flash), optional GROQ_API_KEY/OPENAI_API_KEY.

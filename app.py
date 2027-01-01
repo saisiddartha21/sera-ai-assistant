@@ -1,7 +1,7 @@
 """SERA AI - premium chatbot by Marripelli Sai Siddartha.
 Local brain (greetings, Tanglish, coding, GK, math, tasks/notes) +
-optional free LLM (Pollinations, no key, timeout+fallback) +
-optional OPENAI_API_KEY for full LLM power. Honest: free API can rate-limit.
+Google Gemini (google-genai SDK, GEMINI_API_KEY) primary when configured +
+free-provider fallback. Honest: free tiers can rate-limit.
 """
 import ast, json, operator, os, random, re, time, urllib.request, urllib.parse
 from collections import defaultdict, deque
@@ -83,19 +83,61 @@ def safe_calc(expr):
     return ev(ast.parse(expr,mode="eval"))
 
 _llm_cache={}
+SERA_PERSONALITY=("You are SERA AI, a smart, friendly personal AI assistant created by Marripelli Sai Siddartha. "
+"Understand the user, answer directly and usefully, use conversation context for follow-ups, explain hard topics simply, "
+"help with coding/debugging, writing, analysis and practical suggestions. Match the user's language (English, Tanglish or Telugu). "
+"Adapt length to the question. Be honest when unsure; never invent facts, keys or results. Avoid robotic repetition. Markdown/code blocks when useful.")
+_last_gemini_error=None
+def gemini_model(): return os.environ.get("GEMINI_MODEL","gemini-2.5-flash")
+def _gemini_contents(message,history):
+    contents=[]
+    for h in (history or [])[-12:]:
+        role="model" if h.get("role")=="assistant" else "user"
+        if h.get("content"): contents.append({"role":role,"parts":[{"text":str(h["content"])[:4000]}]})
+    contents.append({"role":"user","parts":[{"text":message}]})
+    return contents
+def _gemini_client():
+    from google import genai
+    from google.genai import types
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+                        http_options=types.HttpOptions(timeout=30000))
+def _gemini_config():
+    from google.genai import types
+    return types.GenerateContentConfig(system_instruction=SERA_PERSONALITY,temperature=0.7,max_output_tokens=2048)
+def gemini_reply(message,history=None):
+    """Official google-genai SDK. Returns text or None; quota errors recorded, never exposes key."""
+    global _last_gemini_error
+    if not os.environ.get("GEMINI_API_KEY") or os.environ.get("SERA_DISABLE_LLM")=="1" and not os.environ.get("GEMINI_API_KEY"): return None
+    try:
+        r=_gemini_client().models.generate_content(model=gemini_model(),
+            contents=_gemini_contents(message,history),config=_gemini_config())
+        txt=(getattr(r,"text","") or "").strip()
+        if txt: _last_gemini_error=None; return txt[:8000]
+        _last_gemini_error="empty"
+    except Exception as e:
+        _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
+    return None
+def gemini_stream(message,history=None):
+    """Yield real Gemini tokens. Raises on failure so caller can fall back."""
+    client=_gemini_client()
+    for chunk in client.models.generate_content_stream(model=gemini_model(),
+            contents=_gemini_contents(message,history),config=_gemini_config()):
+        txt=getattr(chunk,"text","") or ""
+        if txt: yield txt
 def _post_json(url,payload,headers=None,timeout=20):
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})})
     with urllib.request.urlopen(req,timeout=timeout) as r: return json.loads(r.read().decode("utf-8","ignore"))
 def llm_reply(message,history):
-    """Provider chain: own keys (Groq/Gemini/OpenAI) -> Kilo keyless -> Pollinations -> LLM7. Cache+retry."""
-    if os.environ.get("SERA_DISABLE_LLM"): return None
+    """Provider chain: Gemini SDK (primary) -> Groq/OpenAI keys -> Kilo/LLM7/Pollinations free. Cache+retry."""
+    if os.environ.get("SERA_DISABLE_LLM")=="1" and not os.environ.get("GEMINI_API_KEY"): return None
     cache_key=message.strip().lower()[:300]
     if cache_key in _llm_cache and time.time()-_llm_cache[cache_key][0]<3600: return _llm_cache[cache_key][1]
-    system="You are SERA AI, friendly assistant built by Marripelli Sai Siddartha. Reply helpfully, concise, in user language (English/Tanglish/Telugu). Markdown when useful."
+    g=gemini_reply(message,history)
+    if g: _llm_cache[cache_key]=(time.time(),g); return g
+    system=SERA_PERSONALITY
     msgs=[{"role":"system","content":system}]+(history or [])[-6:]+[{"role":"user","content":message}]
     providers=[]
     if os.environ.get("GROQ_API_KEY"): providers.append(("https://api.groq.com/openai/v1/chat/completions",os.environ.get("GROQ_MODEL","llama-3.3-70b-versatile"),{"Authorization":"Bearer "+os.environ["GROQ_API_KEY"]}))
-    if os.environ.get("GEMINI_API_KEY"): providers.append(("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",os.environ.get("GEMINI_MODEL","gemini-2.5-flash"),{"Authorization":"Bearer "+os.environ["GEMINI_API_KEY"]}))
     if os.environ.get("OPENAI_API_KEY"): providers.append(("https://api.openai.com/v1/chat/completions",os.environ.get("OPENAI_MODEL","gpt-4o-mini"),{"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"]}))
     providers.append(("https://api.kilo.ai/api/gateway/chat/completions","kilo-auto/free",{}))
     providers.append(("https://api.llm7.io/v1/chat/completions","default",{}))
@@ -210,9 +252,25 @@ def reply(message,history=None,client="default"):
     ai=llm_reply(raw,history)
     if ai: return ai
     if raw.endswith("?") or msg.strip().split()[0:1] and msg.strip().split()[0] in ("what","why","how","when","where","who","enti","ela","enduku"):
-        return f"Bro, **{raw[:100]}** — free AI providers anni ippudu busy unnayi, 30 seconds wait chesi malli adugu, definite ga answer istha. Meanwhile coding/math/tasks immediate ga chestha 💜"
+        return ("Bro, Gemini free quota ippudu full ayindi 😅 Konchem wait chesi malli adugu. Meanwhile coding/math/tasks immediate ga chestha 💜" if _last_gemini_error=="quota" else f"Bro, **{raw[:100]}** — AI providers anni ippudu busy unnayi, 30 seconds wait chesi malli adugu. Meanwhile coding/math/tasks immediate ga chestha 💜")
     return f"Ardham ayindi bro: **{raw[:100]}**. Deeni gurinchi inka detail cheppu, leka question ga adugu — full ga explain chestha. `help` type chesthe na features chupistha 💜"
 
+def stream_reply(message,history=None,client="default"):
+    """Yield tokens: real Gemini stream for open questions, local brain otherwise/fallback."""
+    raw=message.strip()
+    local_markers=("calculate","add task","show tasks","joke","generate image","create image","summarize","research on","write email","doc:")
+    is_local=bool(re.fullmatch(r"\s*(hi+|hello+|hey+|namaste)[\s!.]*",raw,re.I)) or any(m in raw.lower() for m in local_markers) or len(raw.split())<=3
+    if not is_local and os.environ.get("GEMINI_API_KEY"):
+        try:
+            got=False
+            for tok in gemini_stream(raw,history):
+                got=True; yield tok
+            if got: return
+        except Exception as e:
+            global _last_gemini_error
+            _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
+    text=reply(raw,history,client)
+    for w in re.findall(r"\S+\s*",text): yield w
 @app.route("/")
 def index(): return render_template("index.html")
 @app.route("/api/chat",methods=["POST"])
@@ -223,6 +281,12 @@ def chat():
     if not message: return jsonify({"reply":"Message type chey bro 😊"}),400
     hist=p.get("history") if isinstance(p.get("history"),list) else []
     hist=[{"role":h.get("role"),"content":str(h.get("content",""))[:1000]} for h in hist if isinstance(h,dict) and h.get("role") in ("user","assistant")]
+    if p.get("conversation_id"):
+        try:
+            from sera_v3 import get_history as _gh
+            db_hist=_gh(p["conversation_id"])
+            if db_hist: hist=db_hist
+        except Exception: pass
     _usage["chats"]+=1
     out=None
     if message.lower().startswith("doc:"):
@@ -241,12 +305,12 @@ def tasks():
     c=re.sub(r"[^A-Za-z0-9_-]","",request.args.get("client","default"))[:64] or "default"
     d=load_data(); return jsonify((d.get(c) or {}).get("tasks",[]) if "tasks" not in d else d["tasks"])
 @app.route("/api/usage")
-def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"openai" if os.environ.get("OPENAI_API_KEY") else "free-fallback"})
+def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"gemini" if os.environ.get("GEMINI_API_KEY") else "free-fallback","gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 @app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.0"})
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.1","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 try:
     from sera_v3 import register as _register_v3
-    _register_v3(app, reply, rate_ok)
+    _register_v3(app, reply, rate_ok, stream_reply)
 except Exception as _e:
     print("SERA v3 disabled:", _e)
 if __name__=="__main__":

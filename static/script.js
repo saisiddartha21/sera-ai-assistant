@@ -3,7 +3,8 @@ const chat=document.getElementById('chat'),input=document.getElementById('input'
 let clientId=localStorage.getItem('seraClient');if(!clientId){clientId='c'+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('seraClient',clientId)}
 let history=JSON.parse(localStorage.getItem('seraHistory')||'[]'),voiceOn=false,lastUser='';
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const md=s=>esc(s).replace(/!\[([^\]]*)\]\((https:[^)]+)\)/g,'<img class="genimg" alt="$1" src="$2" loading="lazy">').replace(/```(\w*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+const md=s=>esc(s).replace(/!\[([^\]]*)\]\((https:[^)]+)\)/g,'<img class="genimg" alt="$1" src="$2" loading="lazy">').replace(/```(\w*)\n([\s\S]*?)```/g,'<div class="codeblock"><button class="copycode" type="button">⧉ Copy code</button><pre><code>$2</code></pre></div>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+document.addEventListener('click',e=>{const b=e.target.closest('.copycode');if(b){navigator.clipboard?.writeText(b.parentElement.querySelector('code').innerText);b.textContent='✅ Copied';setTimeout(()=>b.textContent='⧉ Copy code',1500)}});
 function show(view,scroll){
  document.getElementById('homeView').hidden=view!=='home';
  document.getElementById('chatView').hidden=view!=='chat';
@@ -38,8 +39,8 @@ async function send(message,regen){
  for(let a=0;a<3;a++){
   try{
    const ctrl=new AbortController();setTimeout(()=>ctrl.abort(),45000);
-   const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,history:history.slice(-8),client:clientId}),signal:ctrl.signal});
-   const d=await r.json();t.remove();const reply=d.reply||'Reply raledu bro, malli try chey.';
+   const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,history:history.slice(-8),client:clientId,conversation_id:window.currentConv||null}),signal:ctrl.signal});
+   const d=await r.json();t.remove();if(d.conversation_id){window.currentConv=d.conversation_id;localStorage.setItem('seraConv',d.conversation_id)}const reply=d.reply||'Reply raledu bro, malli try chey.';
    const row=add('','bot');await streamText(row,reply);history.push({role:'assistant',content:reply});
    localStorage.setItem('seraHistory',JSON.stringify(history.slice(-30)));renderRecent();
    if(voiceOn&&'speechSynthesis' in window)speechSynthesis.speak(new SpeechSynthesisUtterance(reply.replace(/[*`#]/g,'')));
@@ -53,7 +54,7 @@ document.getElementById('form').addEventListener('submit',e=>{e.preventDefault()
 input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();document.getElementById('form').requestSubmit()}});
 document.getElementById('searchInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.value.trim())send(e.target.value.trim())});
 document.querySelectorAll('[data-msg]').forEach(b=>b.addEventListener('click',()=>send(b.dataset.msg)));
-document.getElementById('newChat').onclick=()=>{history=[];localStorage.removeItem('seraHistory');chat.innerHTML='';welcome();renderRecent();show('chat')};
+document.getElementById('newChat').onclick=()=>{history=[];window.currentConv=null;localStorage.removeItem('seraConv');localStorage.removeItem('seraHistory');chat.innerHTML='';welcome();renderRecent();show('chat')};
 document.getElementById('historyBtn').onclick=()=>show('home','recent');
 document.getElementById('settingsBtn').onclick=()=>send('help');
 document.getElementById('profileBtn').onclick=()=>send('Who are you?');
@@ -109,7 +110,7 @@ async function streamText(row,text){const b=row.querySelector('.bubble');const w
 })();
 
 // --- SERA v3: auth, real upload, edit/stop, projects/library/usage ---
-let csrfTok='',currentConv=null,abortCtrl=null,lastDocId=null;
+let csrfTok='',abortCtrl=null,lastDocId=null;window.currentConv=localStorage.getItem('seraConv')?+localStorage.getItem('seraConv'):null;
 async function getCsrf(){const r=await fetch('/api/csrf');csrfTok=(await r.json()).csrf;return csrfTok}
 getCsrf();
 async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Token':csrfTok};return fetch(path,opts)}
@@ -135,6 +136,33 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
  bar.querySelector('#v3Usage').onclick=async()=>{const d=await (await fetch('/api/usage/detail')).json();show('chat');add('📊 **Usage** plan: '+d.plan+'\n'+JSON.stringify(d.usage),'bot')};
  bar.querySelector('#v3Lib').onclick=async()=>{const d=await (await fetch('/api/library')).json();show('chat');
   add('🗂 **Library**\nFiles: '+(d.files.map(f=>f.filename).join(', ')||'none')+'\nSaved: '+d.saved.length,'bot')};
+ const convBar=document.createElement('div');convBar.className='toolbar';
+ convBar.innerHTML='<input id="convSearch" placeholder="Search chats…"><button id="convList">💬 My chats</button>';
+ actionPanel.appendChild(convBar);
+ convBar.querySelector('#convList').onclick=async()=>{
+  const q=convBar.querySelector('#convSearch').value.trim();
+  const rows=await (await fetch('/api/conversations'+(q?'?q='+encodeURIComponent(q):''))).json();
+  show('chat');
+  if(!rows.length){add('Chats levu bro.','bot');return}
+  const row=add('**My chats** — tap title to open, ✏️ rename, 🗑 delete','bot');
+  rows.slice(0,20).forEach(c=>{
+   const div=document.createElement('div');div.className='convrow';
+   const open=document.createElement('button');open.className='copy';open.textContent='💬 '+c.title;
+   open.onclick=async()=>{const d=await (await fetch('/api/conversations/'+c.id)).json();
+    window.currentConv=c.id;localStorage.setItem('seraConv',c.id);history=d.messages||[];
+    localStorage.setItem('seraHistory',JSON.stringify(history.slice(-30)));chat.innerHTML='';
+    history.forEach(m=>add(m.content,m.role==='user'?'user':'bot'));renderRecent()};
+   const ren=document.createElement('button');ren.className='copy';ren.textContent='✏️';
+   ren.onclick=async()=>{const t=prompt('New title',c.title);if(!t)return;await getCsrf();
+    await api('/api/conversations/'+c.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:t})});
+    open.textContent='💬 '+t};
+   const del=document.createElement('button');del.className='copy';del.textContent='🗑';
+   del.onclick=async()=>{if(!confirm('Delete this chat?'))return;await getCsrf();
+    await api('/api/conversations/'+c.id,{method:'DELETE'});div.remove();
+    if(window.currentConv===c.id){window.currentConv=null;localStorage.removeItem('seraConv')}};
+   div.append(open,ren,del);row.querySelector('.bubble').appendChild(div);
+  });
+ };
  fetch('/api/auth/me').then(r=>r.json()).then(d=>{if(d.user)bar.querySelector('#v3Auth').textContent='👤 '+(d.user.name||d.user.email)});
  ['fileInput','fileInput2'].forEach(id=>document.getElementById(id)?.addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;show('chat');add('📎 Uploading **'+f.name+'**…','user');
