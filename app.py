@@ -9,7 +9,7 @@ from datetime import datetime, timezone, timedelta
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"]=64*1024
+app.config["MAX_CONTENT_LENGTH"]=5*1024*1024+65536
 _hits=defaultdict(deque)
 _usage={"chats":0}
 def rate_ok(ip,limit=30,window=60):
@@ -22,7 +22,7 @@ def headers(r):
     r.headers["X-Content-Type-Options"]="nosniff"; r.headers["X-Frame-Options"]="DENY"
     r.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
     r.headers["Permissions-Policy"]="microphone=(self), camera=(), geolocation=()"
-    r.headers["Content-Security-Policy"]="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'"
+    r.headers["Content-Security-Policy"]="default-src 'self'; img-src 'self' data: https://image.pollinations.ai; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'"
     return r
 DATA_FILE = os.path.join(os.path.dirname(__file__), "data.json")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -174,6 +174,11 @@ def reply(message,history=None,client="default"):
             return f"📊 **CSV analysis:** rows {len(rows)}, numeric values {len(nums)}, sum {sum(nums):g}, mean {st.mean(nums):.2f}, median {st.median(nums):g}, min {min(nums):g}, max {max(nums):g}."
     if any(p in msg for p in ["research on","research about"]):
         topic=re.sub(r"(?i).*research (?:on|about)\s+","",raw).strip()
+        try:
+            from sera_v3 import research as _research
+            web=_research(topic)
+            if web: return web
+        except Exception: pass
         ai=llm_reply(f"Research brief on {topic}: overview, key points, pros/cons, conclusion. Concise.",history)
         return ai or f"🔎 **Research: {topic}**\n• Overview: {topic} gurinchi basic idea\n• Key points: definition, uses, examples\n• Next: specific question adugu bro, deep ga cheptha. (Free AI busy unte local outline matrame)"
     if any(p in msg for p in ["write email","write an email","email to"]):
@@ -208,7 +213,18 @@ def chat():
     hist=p.get("history") if isinstance(p.get("history"),list) else []
     hist=[{"role":h.get("role"),"content":str(h.get("content",""))[:1000]} for h in hist if isinstance(h,dict) and h.get("role") in ("user","assistant")]
     _usage["chats"]+=1
-    return jsonify({"reply":reply(message,hist,p.get("client","default"))})
+    out=None
+    if message.lower().startswith("doc:"):
+        try:
+            from sera_v3 import db as _db, Upload as _Up, owner_key as _ok, doc_answer as _da
+            _u=_db().query(_Up).filter_by(owner=_ok()).order_by(_Up.id.desc()).first()
+            out=_da(_u.text or "",message[4:]) if _u else "Mundu document upload chey bro 📎"
+        except Exception: out=None
+    if out is None: out=reply(message,hist,p.get("client","default"))
+    cid=None
+    try: cid=app.config["SERA_PERSIST"](message,out,p.get("conversation_id"))
+    except Exception: pass
+    return jsonify({"reply":out,"conversation_id":cid})
 @app.route("/api/tasks")
 def tasks():
     c=re.sub(r"[^A-Za-z0-9_-]","",request.args.get("client","default"))[:64] or "default"
@@ -216,6 +232,11 @@ def tasks():
 @app.route("/api/usage")
 def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"openai" if os.environ.get("OPENAI_API_KEY") else "free-fallback"})
 @app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"2.2"})
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.0"})
+try:
+    from sera_v3 import register as _register_v3
+    _register_v3(app, reply, rate_ok)
+except Exception as _e:
+    print("SERA v3 disabled:", _e)
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)))

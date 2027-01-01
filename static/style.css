@@ -65,3 +65,9 @@ main{flex:1;min-width:0;padding:20px 34px 40px}
 .genimg{max-width:min(420px,80vw);border-radius:14px;display:block;margin:8px 0}
 body.dark{background:#14142b;color:#eee}body.dark .toolbar button,body.dark .toolbar input{background:#23234a;color:#eee;border-color:#3a3a6e}
 @media(max-width:640px){.toolbar{bottom:118px}}
+.v3bar{bottom:64px}
+.authmodal{position:fixed;inset:0;background:rgba(23,24,43,.45);display:grid;place-items:center;z-index:99}
+.authmodal[hidden]{display:none}
+.authcard{background:#fff;border-radius:16px;padding:24px;width:min(360px,90vw);display:grid;gap:10px}
+.authcard input{padding:11px;border:1px solid #E9EAF2;border-radius:10px;font:inherit}
+.authrow{display:flex;gap:8px}.authrow button{flex:1;background:#5146E5;color:#fff;border:0;padding:11px;border-radius:10px;font-weight:700;cursor:pointer}

@@ -23,3 +23,13 @@ python -m pytest tests/ -v
 Render: `render.yaml` included; build `pip install -r requirements.txt`, start `gunicorn app:app --bind 0.0.0.0:$PORT`. Free tier spins down (50s+ cold start) and disk is ephemeral — tasks/notes do not persist across restarts. Set `OPENAI_API_KEY` for reliable LLM; without it free Pollinations may rate-limit and user messages go to that third-party API.
 
 Built by **Marripelli Sai Siddartha** · github.com/saisiddartha21
+
+## v3.0
+Auth (signup/login/logout, hashed passwords, sessions, CSRF), SQLAlchemy DB
+(SQLite local / PostgreSQL via DATABASE_URL on Render), conversation persistence
++ search, SSE streaming endpoint, real uploads (CSV/Excel via Pandas, PDF/TXT
+document summary + QA, images to library), research with web citations
+(DuckDuckGo), projects/library/usage/notifications/plans (Pro coming soon, no
+fake payment). Password recovery: token flow built; email provider not yet
+configured, so reset links are not emailed (honest limitation).
+Env: SECRET_KEY, DATABASE_URL, optional OPENAI_API_KEY.

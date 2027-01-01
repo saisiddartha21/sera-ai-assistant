@@ -4,3 +4,5 @@ venv/
 .env
 data.json
 .pytest_cache/
+instance/
+*.db

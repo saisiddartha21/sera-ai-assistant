@@ -58,9 +58,7 @@ document.getElementById('historyBtn').onclick=()=>show('home','recent');
 document.getElementById('settingsBtn').onclick=()=>send('help');
 document.getElementById('profileBtn').onclick=()=>send('Who are you?');
 document.getElementById('voiceToggle').onclick=e=>{voiceOn=!voiceOn;e.target.textContent=voiceOn?'🔊':'🔇';if(!voiceOn)speechSynthesis.cancel()};
-['fileInput','fileInput2'].forEach(id=>document.getElementById(id)?.addEventListener('change',e=>{
- const f=e.target.files[0];if(f)send('I attached a file named '+f.name+'. What can you do with attachments?');
-}));
+/* upload handled v3 */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 document.querySelectorAll('[data-mic]').forEach(b=>b.onclick=()=>{
  if(!SR){send('Voice input not supported');return}
@@ -97,4 +95,42 @@ async function streamText(row,text){const b=row.querySelector('.bubble');const w
  bar.querySelector('#tbPlans').onclick=()=>{show('chat');add('👑 **Plans**\n• **Free (current):** chat, code, voice, image generation, tasks\n• **Pro:** coming soon — inka payment ledu, fake claim cheyanu bro.','bot')};
  bar.querySelector('#tbSearch').addEventListener('input',e=>{const q=e.target.value.toLowerCase();
   document.querySelectorAll('.recent-item').forEach(el=>el.style.display=el.textContent.toLowerCase().includes(q)?'':'none')});
+})();
+
+// --- SERA v3: auth, real upload, edit/stop, projects/library/usage ---
+let csrfTok='',currentConv=null,abortCtrl=null,lastDocId=null;
+async function getCsrf(){const r=await fetch('/api/csrf');csrfTok=(await r.json()).csrf;return csrfTok}
+getCsrf();
+async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Token':csrfTok};return fetch(path,opts)}
+(function v3ui(){
+ const bar=document.createElement('div');bar.className='toolbar v3bar';
+ bar.innerHTML='<button id="v3Auth">👤 Login</button><button id="v3Stop">⏹ Stop</button><button id="v3Edit">✏️ Edit last</button><button id="v3Usage">📊 Usage</button><button id="v3Lib">🗂 Library</button>';
+ document.body.appendChild(bar);
+ const modal=document.createElement('div');modal.className='authmodal';modal.hidden=true;
+ modal.innerHTML='<div class="authcard"><h2>SERA AI</h2><input id="aName" placeholder="Name (signup)"><input id="aEmail" placeholder="Email"><input id="aPw" type="password" placeholder="Password (min 8)"><div class="authrow"><button id="aLogin">Login</button><button id="aSignup">Sign up</button><button id="aClose">Close</button></div><p id="aMsg"></p></div>';
+ document.body.appendChild(modal);
+ const msg=t=>modal.querySelector('#aMsg').textContent=t;
+ bar.querySelector('#v3Auth').onclick=async()=>{const me=await (await fetch('/api/auth/me')).json();
+  if(me.user){if(confirm('Logout '+me.user.email+'?')){await api('/api/auth/logout',{method:'POST'});location.reload()}}
+  else modal.hidden=false};
+ modal.querySelector('#aClose').onclick=()=>modal.hidden=true;
+ async function auth(path){await getCsrf();const r=await api(path,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({name:modal.querySelector('#aName').value,email:modal.querySelector('#aEmail').value,password:modal.querySelector('#aPw').value})});
+  const d=await r.json();if(r.ok){msg('Welcome 💜');setTimeout(()=>location.reload(),600)}else msg(d.error||'Failed')}
+ modal.querySelector('#aLogin').onclick=()=>auth('/api/auth/login');
+ modal.querySelector('#aSignup').onclick=()=>auth('/api/auth/signup');
+ bar.querySelector('#v3Stop').onclick=()=>{abortCtrl?.abort();speechSynthesis?.cancel()};
+ bar.querySelector('#v3Edit').onclick=()=>{if(lastUser){show('chat');input.value=lastUser;input.focus()}};
+ bar.querySelector('#v3Usage').onclick=async()=>{const d=await (await fetch('/api/usage/detail')).json();show('chat');add('📊 **Usage** plan: '+d.plan+'\n'+JSON.stringify(d.usage),'bot')};
+ bar.querySelector('#v3Lib').onclick=async()=>{const d=await (await fetch('/api/library')).json();show('chat');
+  add('🗂 **Library**\nFiles: '+(d.files.map(f=>f.filename).join(', ')||'none')+'\nSaved: '+d.saved.length,'bot')};
+ fetch('/api/auth/me').then(r=>r.json()).then(d=>{if(d.user)bar.querySelector('#v3Auth').textContent='👤 '+(d.user.name||d.user.email)});
+ ['fileInput','fileInput2'].forEach(id=>document.getElementById(id)?.addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;show('chat');add('📎 Uploading **'+f.name+'**…','user');
+  await getCsrf();const fd=new FormData();fd.append('file',f);
+  try{const r=await api('/api/upload',{method:'POST',body:fd});const d=await r.json();
+   if(r.ok){lastDocId=d.id;add(d.summary+'\n\nDocument gurinchi adagali ante: `doc: your question`','bot')}
+   else add('Upload fail: '+(d.error||r.status),'bot');
+  }catch(err){add('Upload fail bro, malli try chey.','bot')}
+ }));
 })();

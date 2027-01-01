@@ -1,0 +1,341 @@
+"""SERA v3: DB, auth, uploads, research, SSE, projects/library/usage.
+SQLite locally; PostgreSQL when DATABASE_URL set (Render). Secrets server-side only.
+"""
+import hashlib, html, io, json, os, re, secrets, time, urllib.parse, urllib.request
+from datetime import datetime, timezone, timedelta
+from flask import jsonify, request, session, Response, stream_with_context
+from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
+from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, ForeignKey, Boolean
+from sqlalchemy.orm import declarative_base, sessionmaker, scoped_session
+
+Base = declarative_base()
+def now(): return datetime.now(timezone.utc)
+
+class User(Base):
+    __tablename__="users"; id=Column(Integer,primary_key=True)
+    name=Column(String(120),default=""); email=Column(String(255),unique=True,index=True)
+    pw=Column(String(255)); plan=Column(String(20),default="free")
+    settings=Column(Text,default="{}"); created=Column(DateTime,default=now)
+    reset_hash=Column(String(128)); reset_exp=Column(DateTime)
+class Conversation(Base):
+    __tablename__="conversations"; id=Column(Integer,primary_key=True)
+    owner=Column(String(80),index=True); title=Column(String(200),default="New chat")
+    created=Column(DateTime,default=now)
+class Message(Base):
+    __tablename__="messages"; id=Column(Integer,primary_key=True)
+    conv_id=Column(Integer,ForeignKey("conversations.id"),index=True)
+    role=Column(String(20)); content=Column(Text); created=Column(DateTime,default=now)
+class Upload(Base):
+    __tablename__="uploads"; id=Column(Integer,primary_key=True)
+    owner=Column(String(80),index=True); filename=Column(String(255)); kind=Column(String(20))
+    summary=Column(Text,default=""); text=Column(Text,default=""); created=Column(DateTime,default=now)
+class Project(Base):
+    __tablename__="projects"; id=Column(Integer,primary_key=True)
+    owner=Column(String(80),index=True); name=Column(String(200)); data=Column(Text,default="[]")
+    created=Column(DateTime,default=now)
+class Saved(Base):
+    __tablename__="saved"; id=Column(Integer,primary_key=True)
+    owner=Column(String(80),index=True); kind=Column(String(30),default="response")
+    title=Column(String(200),default=""); content=Column(Text); created=Column(DateTime,default=now)
+class Notification(Base):
+    __tablename__="notifications"; id=Column(Integer,primary_key=True)
+    owner=Column(String(80),index=True); text=Column(String(300)); read=Column(Boolean,default=False)
+    created=Column(DateTime,default=now)
+class Usage(Base):
+    __tablename__="usage"; id=Column(Integer,primary_key=True)
+    owner=Column(String(80),index=True); action=Column(String(40)); created=Column(DateTime,default=now)
+
+_engine=None; _Session=None
+def init_db(app):
+    global _engine,_Session
+    url=os.environ.get("DATABASE_URL","").strip()
+    if url.startswith("postgres://"): url="postgresql+psycopg2://"+url[len("postgres://"):]
+    elif url.startswith("postgresql://"): url="postgresql+psycopg2://"+url[len("postgresql://"):]
+    if not url:
+        os.makedirs(os.path.join(os.path.dirname(__file__),"instance"),exist_ok=True)
+        url="sqlite:///"+os.path.join(os.path.dirname(__file__),"instance","sera.db")
+    _engine=create_engine(url,pool_pre_ping=True,future=True)
+    Base.metadata.create_all(_engine)  # lightweight migration: create missing tables
+    _Session=scoped_session(sessionmaker(bind=_engine,expire_on_commit=False))
+    app.teardown_appcontext(lambda e: _Session.remove())
+    return "postgresql" if "postgres" in url else "sqlite"
+def db(): return _Session()
+def owner_key():
+    if session.get("uid"): return f"user:{session['uid']}"
+    if not session.get("guest"): session["guest"]=secrets.token_hex(8)
+    return f"guest:{session['guest']}"
+def csrf_ok():
+    tok=request.headers.get("X-CSRF-Token","")
+    return bool(tok) and secrets.compare_digest(tok,session.get("csrf",""))
+def need_csrf():
+    return None if csrf_ok() else (jsonify({"error":"CSRF token missing/invalid. Refresh and retry."}),403)
+def log_usage(action):
+    try:
+        s=db(); s.add(Usage(owner=owner_key(),action=action)); s.commit()
+    except Exception: db().rollback()
+
+def research(topic):
+    """Bing RSS web search with citations. Returns None on failure (honest)."""
+    try:
+        url="https://www.bing.com/search?format=rss&q="+urllib.parse.quote(topic)
+        req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/3.0"})
+        with urllib.request.urlopen(req,timeout=10) as r:
+            page=r.read().decode("utf-8","ignore")
+        results=[]
+        for m in re.finditer(r"<item>.*?<title>(.*?)</title>.*?<link>(.*?)</link>",page,re.S):
+            title=html.unescape(re.sub("<[^>]+>","",m.group(1))).strip()
+            href=html.unescape(m.group(2)).strip()
+            if title and href.startswith("http"): results.append((title,href))
+            if len(results)>=5: break
+        if not results: return None
+        lines=[f"🔎 **Research: {topic}** (live web sources)"]
+        for i,(t,u) in enumerate(results,1): lines.append(f"{i}. [{t}]({u})")
+        lines.append("\nSources paina click chesi verify chey bro.")
+        return "\n".join(lines)
+    except Exception:
+        return None
+
+def analyze_frame(df):
+    import pandas as pd
+    lines=[f"📊 **Data analysis:** {len(df)} rows × {len(df.columns)} columns",
+           f"Columns: {', '.join(map(str,df.columns[:12]))}"]
+    num=df.select_dtypes(include="number")
+    for c in num.columns[:8]:
+        s=num[c].dropna()
+        if len(s): lines.append(f"• **{c}**: mean {s.mean():.2f}, median {s.median():g}, min {s.min():g}, max {s.max():g}, missing {int(df[c].isna().sum())}")
+    lines.append("\nPreview:\n```\n"+df.head(5).to_string(index=False)[:1200]+"\n```")
+    return "\n".join(lines)
+
+def extract_upload(filename,raw):
+    ext=filename.rsplit(".",1)[-1].lower() if "." in filename else ""
+    if ext=="csv":
+        import pandas as pd
+        df=pd.read_csv(io.BytesIO(raw)); return "csv",analyze_frame(df),df.head(200).to_csv(index=False)
+    if ext in ("xlsx","xls"):
+        import pandas as pd
+        df=pd.read_excel(io.BytesIO(raw)); return "excel",analyze_frame(df),df.head(200).to_csv(index=False)
+    if ext=="pdf":
+        from pypdf import PdfReader
+        text="\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(raw)).pages)[:60000]
+        return "pdf",summarize_text(text),text
+    if ext in ("txt","md"):
+        text=raw.decode("utf-8","ignore")[:60000]; return "text",summarize_text(text),text
+    if ext in ("png","jpg","jpeg","webp","gif"):
+        return "image",f"🖼️ Image **{filename}** library lo save chesa ({len(raw)//1024} KB). Vision analysis inka ledu, honest ga.", ""
+    raise ValueError("Unsupported file type. CSV, Excel, PDF, TXT, MD, image matrame.")
+
+def summarize_text(text):
+    if not text.strip(): return "📄 Text extract avvaledu bro (scanned PDF ayundachu)."
+    sents=re.split(r"(?<=[.!?])\s+",text.strip())
+    from collections import Counter
+    kw=", ".join(w for w,_ in Counter(re.findall(r"[A-Za-z]{4,}",text.lower())).most_common(8))
+    return "**Summary:** "+" ".join(sents[:4])[:900]+f"\n\n**Keywords:** {kw}\n**Words:** {len(text.split())}\n\nDocument gurinchi question adugu bro."
+
+def doc_answer(text,question):
+    words={w for w in re.findall(r"[a-z]{3,}",question.lower())}
+    sents=re.split(r"(?<=[.!?])\s+",text)
+    scored=sorted(sents,key=lambda s:-len(words & set(re.findall(r"[a-z]{3,}",s.lower()))))
+    best=[s.strip() for s in scored[:3] if s.strip() and words & set(re.findall(r"[a-z]{3,}",s.lower()))]
+    return ("📄 **Document nunchi:**\n"+"\n".join("- "+b[:400] for b in best)) if best else "Document lo aa answer dorakaledu bro."
+
+def register(app, reply_fn, rate_ok):
+    app.secret_key=os.environ.get("SECRET_KEY") or os.environ.get("AUTH_SECRET") or "sera-dev-only-change-me"
+    app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",
+                      SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),
+                      PERMANENT_SESSION_LIFETIME=timedelta(days=14))
+    db_kind=init_db(app); app.config["SERA_DB"]=db_kind
+
+    @app.route("/api/csrf")
+    def csrf():
+        if not session.get("csrf"): session["csrf"]=secrets.token_hex(16)
+        return jsonify({"csrf":session["csrf"]})
+    @app.route("/api/auth/signup",methods=["POST"])
+    def signup():
+        if (e:=need_csrf()): return e
+        if not rate_ok("auth:"+(request.remote_addr or "?"),10,300): return jsonify({"error":"Too many attempts"}),429
+        p=request.get_json(silent=True) or {}
+        email=str(p.get("email","")).strip().lower(); pw=str(p.get("password","")); name=str(p.get("name","")).strip()[:120]
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$",email) or len(pw)<8:
+            return jsonify({"error":"Valid email + password min 8 chars kavali"}),400
+        s=db()
+        if s.query(User).filter_by(email=email).first(): return jsonify({"error":"Email already registered. Login chey."}),409
+        u=User(name=name,email=email,pw=generate_password_hash(pw)); s.add(u); s.commit()
+        session.permanent=True; session["uid"]=u.id
+        s.add(Notification(owner=f"user:{u.id}",text="Welcome to SERA AI 💜")); s.commit()
+        return jsonify({"ok":True,"user":{"name":u.name,"email":u.email,"plan":u.plan}})
+    @app.route("/api/auth/login",methods=["POST"])
+    def login():
+        if (e:=need_csrf()): return e
+        if not rate_ok("auth:"+(request.remote_addr or "?"),10,300): return jsonify({"error":"Too many attempts"}),429
+        p=request.get_json(silent=True) or {}
+        u=db().query(User).filter_by(email=str(p.get("email","")).strip().lower()).first()
+        if not u or not check_password_hash(u.pw,str(p.get("password",""))):
+            return jsonify({"error":"Invalid email/password"}),401
+        session.permanent=True; session["uid"]=u.id
+        return jsonify({"ok":True,"user":{"name":u.name,"email":u.email,"plan":u.plan}})
+    @app.route("/api/auth/logout",methods=["POST"])
+    def logout():
+        if (e:=need_csrf()): return e
+        session.pop("uid",None); return jsonify({"ok":True})
+    @app.route("/api/auth/me")
+    def me():
+        u=db().get(User,session["uid"]) if session.get("uid") else None
+        return jsonify({"user":{"name":u.name,"email":u.email,"plan":u.plan,
+            "settings":json.loads(u.settings or "{}")} if u else None,"db":db_kind})
+    @app.route("/api/auth/forgot",methods=["POST"])
+    def forgot():
+        if (e:=need_csrf()): return e
+        p=request.get_json(silent=True) or {}; s=db()
+        u=s.query(User).filter_by(email=str(p.get("email","")).strip().lower()).first()
+        if u:
+            tok=secrets.token_urlsafe(24)
+            u.reset_hash=hashlib.sha256(tok.encode()).hexdigest()
+            u.reset_exp=now()+timedelta(hours=1); s.commit()
+            if os.environ.get("SERA_DEV"): return jsonify({"ok":True,"dev_token":tok})
+        return jsonify({"ok":True,"message":"Email provider inka configure cheyaledu — reset link pampaledu. Admin ni contact chey."})
+    @app.route("/api/auth/reset",methods=["POST"])
+    def reset():
+        if (e:=need_csrf()): return e
+        p=request.get_json(silent=True) or {}; s=db()
+        h=hashlib.sha256(str(p.get("token","")).encode()).hexdigest()
+        u=s.query(User).filter_by(reset_hash=h).first()
+        exp=u.reset_exp.replace(tzinfo=timezone.utc) if u and u.reset_exp and not u.reset_exp.tzinfo else (u.reset_exp if u else None)
+        if not u or not exp or exp<now() or len(str(p.get("password","")))<8:
+            return jsonify({"error":"Invalid/expired token or weak password"}),400
+        u.pw=generate_password_hash(str(p["password"])); u.reset_hash=None; s.commit()
+        return jsonify({"ok":True})
+    @app.route("/api/settings",methods=["POST"])
+    def settings():
+        if (e:=need_csrf()): return e
+        if not session.get("uid"): return jsonify({"error":"Login kavali"}),401
+        s=db(); u=s.get(User,session["uid"]); p=request.get_json(silent=True) or {}
+        cur=json.loads(u.settings or "{}"); cur.update({k:p[k] for k in ("theme","voice","name") if k in p})
+        if p.get("name"): u.name=str(p["name"])[:120]
+        u.settings=json.dumps(cur); s.commit(); return jsonify({"ok":True,"settings":cur})
+
+    def persist(message,reply_text,conv_id=None):
+        try:
+            s=db(); owner=owner_key()
+            conv=s.query(Conversation).filter_by(id=conv_id,owner=owner).first() if conv_id else None
+            if not conv:
+                conv=Conversation(owner=owner,title=message[:60] or "New chat"); s.add(conv); s.flush()
+            s.add_all([Message(conv_id=conv.id,role="user",content=message),
+                       Message(conv_id=conv.id,role="assistant",content=reply_text)])
+            s.add(Usage(owner=owner,action="chat"))
+            if "image.pollinations.ai" in reply_text:
+                m=re.search(r"!\[[^\]]*\]\((https:[^)]+)\)",reply_text)
+                if m: s.add(Saved(owner=owner,kind="image",title=message[:80],content=m.group(1)))
+            s.commit(); return conv.id
+        except Exception:
+            db().rollback(); return None
+    app.config["SERA_PERSIST"]=persist
+
+    @app.route("/api/conversations")
+    def conversations():
+        q=request.args.get("q","").strip(); s=db()
+        rows=s.query(Conversation).filter_by(owner=owner_key()).order_by(Conversation.id.desc()).limit(50).all()
+        if q: rows=[r for r in rows if q.lower() in r.title.lower()]
+        return jsonify([{"id":r.id,"title":r.title} for r in rows])
+    @app.route("/api/conversations/<int:cid>")
+    def conversation(cid):
+        s=db(); c=s.query(Conversation).filter_by(id=cid,owner=owner_key()).first()
+        if not c: return jsonify({"error":"Not found"}),404
+        msgs=s.query(Message).filter_by(conv_id=cid).order_by(Message.id).all()
+        return jsonify({"id":c.id,"title":c.title,"messages":[{"role":m.role,"content":m.content} for m in msgs]})
+    @app.route("/api/conversations/<int:cid>",methods=["DELETE"])
+    def del_conversation(cid):
+        if (e:=need_csrf()): return e
+        s=db(); c=s.query(Conversation).filter_by(id=cid,owner=owner_key()).first()
+        if not c: return jsonify({"error":"Not found"}),404
+        s.query(Message).filter_by(conv_id=cid).delete(); s.delete(c); s.commit(); return jsonify({"ok":True})
+
+    @app.route("/api/chat/stream")
+    def chat_stream():
+        message=request.args.get("message","").strip()[:2000]
+        if not message: return jsonify({"error":"message kavali"}),400
+        if not rate_ok("stream:"+(request.remote_addr or "?")): return jsonify({"error":"rate limit"}),429
+        text=reply_fn(message,[],owner_key()); cid=persist(message,text)
+        def gen():
+            for w in re.findall(r"\S+\s*",text):
+                yield "data: "+json.dumps({"token":w})+"\n\n"; time.sleep(0.01)
+            yield "data: "+json.dumps({"done":True,"conversation_id":cid})+"\n\n"
+        return Response(stream_with_context(gen()),mimetype="text/event-stream",
+                        headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
+
+    @app.route("/api/upload",methods=["POST"])
+    def upload():
+        if (e:=need_csrf()): return e
+        if not rate_ok("upload:"+(request.remote_addr or "?"),10,60): return jsonify({"error":"rate limit"}),429
+        f=request.files.get("file")
+        if not f or not f.filename: return jsonify({"error":"File select chey"}),400
+        raw=f.read()
+        if len(raw)>5*1024*1024: return jsonify({"error":"Max 5MB"}),413
+        name=secure_filename(f.filename)
+        try: kind,summary,text=extract_upload(name,raw)
+        except Exception as ex: return jsonify({"error":str(ex)[:200]}),400
+        s=db(); up=Upload(owner=owner_key(),filename=name,kind=kind,summary=summary,text=text[:60000])
+        s.add(up); s.add(Usage(owner=owner_key(),action="upload")); s.commit()
+        return jsonify({"ok":True,"id":up.id,"kind":kind,"filename":name,"summary":summary})
+    @app.route("/api/documents/<int:did>/ask",methods=["POST"])
+    def doc_ask(did):
+        if (e:=need_csrf()): return e
+        up=db().query(Upload).filter_by(id=did,owner=owner_key()).first()
+        if not up: return jsonify({"error":"Not found"}),404
+        q=str((request.get_json(silent=True) or {}).get("question",""))[:500]
+        return jsonify({"answer":doc_answer(up.text or "",q)})
+    @app.route("/api/library")
+    def library():
+        s=db(); owner=owner_key()
+        ups=s.query(Upload).filter_by(owner=owner).order_by(Upload.id.desc()).limit(50).all()
+        saved=s.query(Saved).filter_by(owner=owner).order_by(Saved.id.desc()).limit(50).all()
+        return jsonify({"files":[{"id":u.id,"filename":u.filename,"kind":u.kind} for u in ups],
+                        "saved":[{"id":x.id,"kind":x.kind,"title":x.title,"content":x.content} for x in saved]})
+    @app.route("/api/library/save",methods=["POST"])
+    def library_save():
+        if (e:=need_csrf()): return e
+        p=request.get_json(silent=True) or {}; s=db()
+        x=Saved(owner=owner_key(),kind=str(p.get("kind","response"))[:30],
+                title=str(p.get("title",""))[:200],content=str(p.get("content",""))[:8000])
+        s.add(x); s.commit(); return jsonify({"ok":True,"id":x.id})
+    @app.route("/api/library/<int:sid>",methods=["DELETE"])
+    def library_del(sid):
+        if (e:=need_csrf()): return e
+        s=db(); x=s.query(Saved).filter_by(id=sid,owner=owner_key()).first()
+        if not x: return jsonify({"error":"Not found"}),404
+        s.delete(x); s.commit(); return jsonify({"ok":True})
+    @app.route("/api/projects",methods=["GET","POST"])
+    def projects():
+        s=db()
+        if request.method=="POST":
+            if (e:=need_csrf()): return e
+            p=request.get_json(silent=True) or {}
+            pr=Project(owner=owner_key(),name=str(p.get("name","Project"))[:200],
+                       data=json.dumps(p.get("data",[]))[:20000])
+            s.add(pr); s.commit(); return jsonify({"ok":True,"id":pr.id})
+        rows=s.query(Project).filter_by(owner=owner_key()).order_by(Project.id.desc()).limit(50).all()
+        return jsonify([{"id":r.id,"name":r.name} for r in rows])
+    @app.route("/api/notifications")
+    def notifications():
+        rows=db().query(Notification).filter_by(owner=owner_key()).order_by(Notification.id.desc()).limit(20).all()
+        return jsonify([{"id":r.id,"text":r.text,"read":r.read} for r in rows])
+    @app.route("/api/usage/detail")
+    def usage_detail():
+        s=db(); owner=owner_key()
+        from sqlalchemy import func
+        rows=s.query(Usage.action,func.count(Usage.id)).filter_by(owner=owner).group_by(Usage.action).all()
+        u=s.get(User,session["uid"]) if session.get("uid") else None
+        return jsonify({"plan":u.plan if u else "free-guest","usage":{a:c for a,c in rows},"db":db_kind})
+    @app.route("/api/plans")
+    def plans():
+        return jsonify({"plans":[{"name":"Free","price":0,"current":True,
+            "features":["Chat","Code","Image","Data","Documents"]},
+            {"name":"Pro","price":None,"current":False,"note":"Coming soon — payment inka enable cheyaledu"}]})
+    @app.route("/api/research",methods=["POST"])
+    def research_route():
+        if (e:=need_csrf()): return e
+        topic=str((request.get_json(silent=True) or {}).get("topic","")).strip()[:200]
+        if not topic: return jsonify({"error":"topic kavali"}),400
+        out=research(topic); log_usage("research")
+        return jsonify({"result":out or "Research sources dorakaledu bro, web search fail ayindi. Malli try chey."})
+    return db_kind
