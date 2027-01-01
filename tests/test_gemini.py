@@ -50,7 +50,7 @@ def test_no_key_fallback_health(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     c = sera.app.test_client()
     d = c.get("/api/health").get_json()
-    assert d["gemini"] is False and d["version"] in ("3.1","3.7","3.9","4.0")
+    assert d["gemini"] is False and d["version"] in ("3.1","3.7","3.9","4.1")
 
 def test_rename_search_delete_conversation():
     c = sera.app.test_client()

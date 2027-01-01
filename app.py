@@ -219,11 +219,11 @@ def reply(message,history=None,client="default",custom=""):
         if len(nums)>=2:
             import statistics as st
             return f"📊 **CSV analysis:** rows {len(rows)}, numeric values {len(nums)}, sum {sum(nums):g}, mean {st.mean(nums):.2f}, median {st.median(nums):g}, min {min(nums):g}, max {max(nums):g}."
-    if any(p in msg for p in ["research on","research about"]):
-        topic=re.sub(r"(?i).*research (?:on|about)\s+","",raw).strip()
+    if any(p in msg for p in ["research on","research about","latest news","current news","search web","web search"]):
+        topic=re.sub(r"(?i).*?(?:research (?:on|about)|latest news (?:on|about)?|current news (?:on|about)?|search web (?:for)?|web search (?:for)?)\s+","",raw).strip() or raw
         try:
             from sera_v3 import research as _research
-            web=_research(topic)
+            web=_research(topic,llm=lambda m,h,c: llm_reply(m,h,c))
             if web: return web
         except Exception: pass
         ai=llm_reply(f"Research brief on {topic}: overview, key points, pros/cons, conclusion. Concise.",history,custom)
