@@ -116,7 +116,7 @@ def search_sources(topic,limit=6):
             if title and href.startswith("http"): results.append({"title":title,"url":href,"snippet":desc[:300],"date":date[:25]})
             if len(results)>=limit: break
     except Exception: pass
-    if not results:
+    if len(results)<limit:
         try:
             url="https://html.duckduckgo.com/html/?q="+urllib.parse.quote(topic)
             req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 SERA-AI/4.1"})
@@ -124,7 +124,7 @@ def search_sources(topic,limit=6):
             for m in re.finditer(r'class="result__a" href="([^"]+)"[^>]*>(.*?)</a>',page):
                 href=html.unescape(m.group(1)); title=html.unescape(re.sub("<[^>]+>","",m.group(2))).strip()
                 if "uddg=" in href: href=urllib.parse.unquote(href.split("uddg=")[1].split("&")[0])
-                if title and href.startswith("http"): results.append({"title":title,"url":href,"snippet":"","date":""})
+                if title and href.startswith("http") and href not in [r["url"] for r in results]: results.append({"title":title,"url":href,"snippet":"","date":""})
                 if len(results)>=limit: break
         except Exception: pass
     return results
