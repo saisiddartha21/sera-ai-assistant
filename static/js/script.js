@@ -378,3 +378,30 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
  });
 })();
 
+
+/* v4.7 keyboard: prompt sits directly above keyboard (iOS Safari visualViewport) */
+(function(){
+ const root=document.documentElement;
+ function fit(){
+  const vv=window.visualViewport;
+  const h=vv?vv.height:window.innerHeight;
+  const top=vv?vv.offsetTop:0;
+  root.style.setProperty('--vvh',h+'px');
+  root.style.setProperty('--vvt',top+'px');
+  const kb=window.innerHeight-h>120;
+  document.body.classList.toggle('kb-open',kb);
+  const chat=document.getElementById('chat');
+  if(chat&&!document.getElementById('chatView').hidden)chat.scrollTop=chat.scrollHeight;
+ }
+ if(window.visualViewport){
+  visualViewport.addEventListener('resize',fit);
+  visualViewport.addEventListener('scroll',fit);
+ }
+ window.addEventListener('resize',fit);
+ window.addEventListener('orientationchange',()=>setTimeout(fit,250));
+ document.addEventListener('focusin',e=>{
+  if(e.target.matches('textarea,input'))setTimeout(fit,60);
+ });
+ document.addEventListener('focusout',()=>setTimeout(fit,60));
+ fit();
+})();

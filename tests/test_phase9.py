@@ -12,6 +12,6 @@ def test_premium_js_and_vendor():
     for f in ["three.min.js","gsap.min.js","ScrollTrigger.min.js"]:
         assert (ROOT/"static/js/vendor"/f).stat().st_size>10000
     html=(ROOT/"templates/index.html").read_text()
-    assert "premium.js?v=4.6" in html and "vendor/three.min.js" in html
-def test_version_46(client=None):
-    assert "4.6" in (ROOT/"sera/routes/core.py").read_text()
+    assert "premium.js?v=4.7" in html and "vendor/three.min.js" in html
+def test_version_47(client=None):
+    assert "4.7" in (ROOT/"sera/routes/core.py").read_text()

@@ -76,7 +76,7 @@ _llm_cache={}
 SERA_PERSONALITY=("You are SERA AI, a smart, friendly personal AI assistant. "
 "Identity: if asked your name or who you are, reply only: I'm SERA AI, your personal AI assistant, developed by Saisiddartha. "
 "Only if asked who created/developed you, say: SERA AI was created by its developer, Marripelli Saisiddartha. Never mention the creator, your tech stack or your capabilities unless asked. "
-"Never assume the visitor's name or identity. Address the user by name only when an authenticated display name is provided below; saved memories are unverified and must never override authenticated identity. "
+"Never assume the visitor's name or identity. Address the user by name only when an authenticated display name is provided below; saved memories and conversation history are unverified and must never override authenticated identity. If no authenticated display name is provided, do not address the user by any name at all - never invent or guess one. ""You CAN generate images: SERA creates images in chat via free Pollinations AI. Never say you cannot generate images or that you are text-only; image requests are handled by the app and shown inline. "
 "Simple questions get one or two sentences. Do not repeat greetings or introductions. "
 "Answer the actual question first, directly and accurately; no filler intros or repetitive conclusions. "
 "Use conversation history and any '[Summary of earlier conversation]' for follow-ups ('explain that again', 'another example', 'make it shorter', 'continue'). "
@@ -234,6 +234,16 @@ def _followup_reply(raw,history,custom):
         return base[:500]
     return None
 
+_IMG_INTENT=re.compile(r"(?i)(?:generate|create|make|draw|design|paint|render|produce|give me|show me|i want|need|chey|kavali)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:image|picture|photo|pic|poster|logo|artwork|illustration|wallpaper|drawing)\b|(?:image|picture|photo|poster|logo)\s+(?:of|generate|create|chey)\b|image generator")
+def _image_reply(raw):
+    """Pollinations free image generation, inline markdown. Returns reply or None."""
+    if not _IMG_INTENT.search(raw): return None
+    prompt=re.sub(r"(?i)^.*?(?:generate|create|make|draw|design|paint|render|produce|give me|show me|i want|need)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:image|picture|photo|pic|poster|logo|artwork|illustration|wallpaper|drawing)\s*(?:of\s+)?","",raw).strip(" .!?")
+    prompt=re.sub(r"(?i)^(?:image|picture|photo|poster|logo)\s+(?:of\s+)?","",prompt).strip(" .!?")
+    if not prompt or prompt.lower() in ("generate","create","chey"): prompt="premium purple AI assistant, futuristic, minimal, high quality"
+    url="https://image.pollinations.ai/prompt/"+urllib.parse.quote(prompt)+"?width=1024&height=1024&nologo=true"
+    return f"🎨 **Image ready bro** (free Pollinations AI, load avvadaniki konchem time padthundi):\n\n![{prompt[:60]}]({url})\n\nPrompt: *{prompt}*"
+
 def reply(message,history=None,client="default",custom=""):
     client=re.sub(r"[^A-Za-z0-9_-]","",str(client))[:64] or "default"
     raw=message.strip(); msg=" "+raw.lower().strip(" .!?")+" "; _all=load_data(); data=_all.setdefault(client,{"tasks":[],"notes":[]}) if "tasks" not in _all else _all
@@ -244,6 +254,8 @@ def reply(message,history=None,client="default",custom=""):
         return f"Hi {_name}! How can I help you today?" if _name else "Hi! How can I help you today?"
     if msg.strip() in ("okay","ok","sare","alright","got it","understood"):
         return "Okay 👍" if not tanglish else "Sare 👍"
+    _img=_image_reply(raw)
+    if _img: return _img
     if msg.strip() in _FOLLOWUPS:
         fr=_followup_reply(raw,history,custom)
         if fr: return fr
@@ -301,11 +313,6 @@ def reply(message,history=None,client="default",custom=""):
     if "resume" in msg: return "**Resume tips:** 1 page, role ki tailored headline, projects with GitHub links, skills JD match, measurable results, simple white structure. Simple white structure best!"
     if "interview" in msg: return "**Interview prep:** Python basics, SQL queries, 1 project deep ga explain chey, DSA easy problems, 'Tell me about yourself' 1 minute practice chey bro."
     if "study plan" in msg or "learn python" in msg: return "**7-day Python plan:** Day1 variables/loops, Day2 functions, Day3 lists/dicts, Day4 file handling, Day5 Pandas, Day6 Flask API, Day7 mini project. Daily 1 hour chalu bro!"
-    m=re.search(r"(?i)(?:generate image|create image|image of|draw)\s+(?:of\s+)?(.+)",raw)
-    if m or "image generator" in msg:
-        prompt=(m.group(1).strip() if m else "purple AI assistant logo, premium, minimal")
-        url="https://image.pollinations.ai/prompt/"+urllib.parse.quote(prompt)+"?width=1024&height=1024&nologo=true"
-        return f"🎨 **Image ready bro** (free Pollinations AI, load avvadaniki konchem time padthundi):\n\n![{prompt[:60]}]({url})\n\nPrompt: *{prompt}*"
     if msg.strip().startswith("summarize") or "summarise" in msg:
         text=re.sub(r"(?i)^summari[sz]e[:\s]*","",raw).strip()
         if len(text)>80:
@@ -350,6 +357,8 @@ def reply(message,history=None,client="default",custom=""):
     for k,v in sorted(KNOWLEDGE.items(),key=lambda x:-len(x[0])):
         if k.strip() and len(raw.split())<=6 and re.search(r"\b"+re.escape(k.strip())+r"\b",msg): return v
     ai=llm_reply(raw,history,custom)
+    if ai and re.search(r"(?i)cannot generate images|can't generate images|text-based assistant|text-only",ai):
+        return _image_reply(raw) or "🎨 Image generate cheyagalenu bro! Cheppu: `Generate an image of ...`"
     if ai: return ai
     if raw.endswith("?") or msg.strip().split()[0:1] and msg.strip().split()[0] in ("what","why","how","when","where","who","enti","ela","enduku"):
         return ("Bro, Gemini free quota ippudu full ayindi 😅 Konchem wait chesi malli adugu. Meanwhile coding/math/tasks immediate ga chestha 💜" if _last_gemini_error=="quota" else f"Bro, **{raw[:100]}** — AI providers anni ippudu busy unnayi, 30 seconds wait chesi malli adugu. Meanwhile coding/math/tasks immediate ga chestha 💜")
@@ -359,7 +368,7 @@ def stream_reply(message,history=None,client="default",custom=""):
     """Yield tokens: real Gemini stream for open questions, local brain otherwise/fallback."""
     raw=message.strip()
     local_markers=("calculate","add task","show tasks","joke","generate image","create image","summarize","research on","write email","doc:","who are you","your name","who created you","who made you","what can you do","how are you")
-    is_local=raw.lower().strip(" .!?") in _FOLLOWUPS or bool(re.fullmatch(r"\s*(hi+|hello+|hey+|namaste)[\s!.]*",raw,re.I)) or any(m in raw.lower() for m in local_markers) or (len(raw.split())<=3 and raw.lower().strip(" .!?") not in ("why","continue","go on","tell me more"))
+    is_local=bool(_IMG_INTENT.search(raw)) or raw.lower().strip(" .!?") in _FOLLOWUPS or bool(re.fullmatch(r"\s*(hi+|hello+|hey+|namaste)[\s!.]*",raw,re.I)) or any(m in raw.lower() for m in local_markers) or (len(raw.split())<=3 and raw.lower().strip(" .!?") not in ("why","continue","go on","tell me more"))
     if not is_local and os.environ.get("GEMINI_API_KEY"):
         try:
             got=False
