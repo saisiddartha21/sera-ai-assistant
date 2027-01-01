@@ -3,7 +3,7 @@ const chat=document.getElementById('chat'),input=document.getElementById('input'
 let clientId=localStorage.getItem('seraClient');if(!clientId){clientId='c'+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('seraClient',clientId)}
 let history=JSON.parse(localStorage.getItem('seraHistory')||'[]'),voiceOn=false,lastUser='';
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const md=s=>esc(s).replace(/```(\w*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+const md=s=>esc(s).replace(/!\[([^\]]*)\]\((https:[^)]+)\)/g,'<img class="genimg" alt="$1" src="$2" loading="lazy">').replace(/```(\w*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
 function show(view,scroll){
  document.getElementById('homeView').hidden=view!=='home';
  document.getElementById('chatView').hidden=view!=='chat';
@@ -40,7 +40,7 @@ async function send(message,regen){
    const ctrl=new AbortController();setTimeout(()=>ctrl.abort(),45000);
    const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,history:history.slice(-8),client:clientId}),signal:ctrl.signal});
    const d=await r.json();t.remove();const reply=d.reply||'Reply raledu bro, malli try chey.';
-   add(reply,'bot');history.push({role:'assistant',content:reply});
+   const row=add('','bot');await streamText(row,reply);history.push({role:'assistant',content:reply});
    localStorage.setItem('seraHistory',JSON.stringify(history.slice(-30)));renderRecent();
    if(voiceOn&&'speechSynthesis' in window)speechSynthesis.speak(new SpeechSynthesisUtterance(reply.replace(/[*`#]/g,'')));
    return;
@@ -72,3 +72,29 @@ async function ping(){try{const r=await fetch('/api/health');const d=await r.jso
  document.getElementById('statusText').textContent='● Online · v'+(d.version||'2');
 }catch(e){document.getElementById('statusText').textContent='● Waking server…'}}
 ping();welcome();renderRecent();
+
+// --- Phase 2 features ---
+async function streamText(row,text){const b=row.querySelector('.bubble');const words=text.split(/(\s+)/);let cur='';
+ for(let i=0;i<words.length;i+=6){cur+=words.slice(i,i+6).join('');b.innerHTML=md(cur);chat.scrollTop=chat.scrollHeight;await new Promise(r=>setTimeout(r,18))}
+ b.innerHTML=md(text);
+ const c=document.createElement('button');c.className='copy';c.textContent='⧉ Copy';c.onclick=()=>navigator.clipboard?.writeText(text);
+ const sv=document.createElement('button');sv.className='copy';sv.textContent='🔖 Save';sv.onclick=()=>{const lib=JSON.parse(localStorage.getItem('seraLibrary')||'[]');lib.push({text,at:Date.now()});localStorage.setItem('seraLibrary',JSON.stringify(lib));sv.textContent='✅ Saved'};
+ const up=document.createElement('button');up.className='copy';up.textContent='👍';up.onclick=()=>{localStorage.setItem('seraFeedback',JSON.stringify([...JSON.parse(localStorage.getItem('seraFeedback')||'[]'),{text:text.slice(0,80),v:1}]));up.textContent='👍 Thanks'};
+ const dn=document.createElement('button');dn.className='copy';dn.textContent='👎';dn.onclick=()=>{localStorage.setItem('seraFeedback',JSON.stringify([...JSON.parse(localStorage.getItem('seraFeedback')||'[]'),{text:text.slice(0,80),v:-1}]));dn.textContent='👎 Noted'};
+ b.append(document.createElement('br'),c,sv,up,dn);}
+(function toolbar(){
+ const bar=document.createElement('div');bar.className='toolbar';
+ bar.innerHTML='<button id="tbExport">⬇ Export chat</button><button id="tbTheme">🌙 Theme</button><button id="tbLibrary">🔖 Library</button><button id="tbProject">📁 Save project</button><button id="tbPlans">👑 Plans</button><input id="tbSearch" placeholder="Search history…">';
+ document.body.appendChild(bar);
+ if(localStorage.getItem('seraTheme')==='dark')document.body.classList.add('dark');
+ bar.querySelector('#tbTheme').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('seraTheme',document.body.classList.contains('dark')?'dark':'light')};
+ bar.querySelector('#tbExport').onclick=()=>{const txt=history.map(h=>(h.role==='user'?'You: ':'SERA: ')+h.content).join('\n\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/markdown'}));a.download='sera-chat.md';a.click()};
+ bar.querySelector('#tbLibrary').onclick=()=>{const lib=JSON.parse(localStorage.getItem('seraLibrary')||'[]');
+  show('chat');add(lib.length?('🔖 **Library ('+lib.length+')**\n'+lib.map((x,i)=>(i+1)+'. '+x.text.slice(0,120)).join('\n')):'Library empty bro. Reply kinda 🔖 Save tap chey.','bot')};
+ bar.querySelector('#tbProject').onclick=()=>{const pr=JSON.parse(localStorage.getItem('seraProjects')||'[]');
+  pr.push({name:'Project '+(pr.length+1),history,at:Date.now()});localStorage.setItem('seraProjects',JSON.stringify(pr));show('chat');add('📁 Project saved bro ('+pr.length+' total).','bot')};
+ bar.querySelector('#tbPlans').onclick=()=>{show('chat');add('👑 **Plans**\n• **Free (current):** chat, code, voice, image generation, tasks\n• **Pro:** coming soon — inka payment ledu, fake claim cheyanu bro.','bot')};
+ bar.querySelector('#tbSearch').addEventListener('input',e=>{const q=e.target.value.toLowerCase();
+  document.querySelectorAll('.recent-item').forEach(el=>el.style.display=el.textContent.toLowerCase().includes(q)?'':'none')});
+})();

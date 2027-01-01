@@ -11,6 +11,7 @@ from flask import Flask, jsonify, render_template, request
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"]=64*1024
 _hits=defaultdict(deque)
+_usage={"chats":0}
 def rate_ok(ip,limit=30,window=60):
     now=time.time(); q=_hits[ip]
     while q and q[0]<now-window: q.popleft()
@@ -148,8 +149,37 @@ def reply(message,history=None,client="default"):
     if "resume" in msg: return "**Resume tips:** 1 page, role ki tailored headline, projects with GitHub links, skills JD match, measurable results, simple white structure. Siddartha v6 style best!"
     if "interview" in msg: return "**Interview prep:** Python basics, SQL queries, 1 project deep ga explain chey, DSA easy problems, 'Tell me about yourself' 1 minute practice chey bro."
     if "study plan" in msg or "learn python" in msg: return "**7-day Python plan:** Day1 variables/loops, Day2 functions, Day3 lists/dicts, Day4 file handling, Day5 Pandas, Day6 Flask API, Day7 mini project. Daily 1 hour chalu bro!"
-    if any(p in msg for p in ["generate image","image generator","create image","draw "]):
-        return "🎨 Image generation inka connect cheyaledu bro — honest ga. Ippudu nenu image **prompt** rayagalanu: subject + style + lighting + colors detail ga cheppu, prompt istha. Real image API add chesthe ee card direct ga generate chesthundi."
+    m=re.search(r"(?i)(?:generate image|create image|image of|draw)\s+(?:of\s+)?(.+)",raw)
+    if m or "image generator" in msg:
+        prompt=(m.group(1).strip() if m else "purple AI assistant logo, premium, minimal")
+        url="https://image.pollinations.ai/prompt/"+urllib.parse.quote(prompt)+"?width=1024&height=1024&nologo=true"
+        return f"🎨 **Image ready bro** (free Pollinations AI, load avvadaniki konchem time padthundi):\n\n![{prompt[:60]}]({url})\n\nPrompt: *{prompt}*"
+    if msg.strip().startswith("summarize") or "summarise" in msg:
+        text=re.sub(r"(?i)^summari[sz]e[:\s]*","",raw).strip()
+        if len(text)>80:
+            sents=re.split(r"(?<=[.!?])\s+",text); words=re.findall(r"[A-Za-z]{4,}",text.lower())
+            from collections import Counter
+            kw=", ".join(w for w,_ in Counter(words).most_common(6))
+            return "**Summary:** "+" ".join(sents[:3])+f"\n\n**Keywords:** {kw}\n**Words:** {len(text.split())}"
+        return "📄 Text paste chey bro: `summarize: <your text>` — summary + keywords istha."
+    if "csv" in msg or ("analyze" in msg and "," in raw and raw.count(chr(10))>=1):
+        rows=[r.split(",") for r in raw.splitlines() if "," in r]
+        nums=[]
+        for r in rows:
+            for c in r:
+                try: nums.append(float(c.strip()))
+                except Exception: pass
+        if len(nums)>=2:
+            import statistics as st
+            return f"📊 **CSV analysis:** rows {len(rows)}, numeric values {len(nums)}, sum {sum(nums):g}, mean {st.mean(nums):.2f}, median {st.median(nums):g}, min {min(nums):g}, max {max(nums):g}."
+    if any(p in msg for p in ["research on","research about"]):
+        topic=re.sub(r"(?i).*research (?:on|about)\s+","",raw).strip()
+        ai=llm_reply(f"Research brief on {topic}: overview, key points, pros/cons, conclusion. Concise.",history)
+        return ai or f"🔎 **Research: {topic}**\n• Overview: {topic} gurinchi basic idea\n• Key points: definition, uses, examples\n• Next: specific question adugu bro, deep ga cheptha. (Free AI busy unte local outline matrame)"
+    if any(p in msg for p in ["write email","write an email","email to"]):
+        return "✍️ **Email draft:**\n\nSubject: Regarding [Topic]\n\nRespected Sir/Madam,\n\nI hope you are well. I am writing regarding [your point]. Kindly let me know the next steps.\n\nThank you,\nMarripelli Sai Siddartha"
+    if any(p in msg for p in ["debug","error in my code","fix my code"]):
+        return "🐛 Code + error message paste chey bro. Check: 1) spelling/indentation 2) variable names 3) brackets close ayyaya 4) error last line chaduvu. Paste chesthe line-by-line fix cheptha."
     if "analyze" in msg or "data analysis" in msg:
         nums=[float(x) for x in re.findall(r"-?\d+(?:\.\d+)?",raw)]
         if len(nums)>=2:
@@ -177,12 +207,15 @@ def chat():
     if not message: return jsonify({"reply":"Message type chey bro 😊"}),400
     hist=p.get("history") if isinstance(p.get("history"),list) else []
     hist=[{"role":h.get("role"),"content":str(h.get("content",""))[:1000]} for h in hist if isinstance(h,dict) and h.get("role") in ("user","assistant")]
+    _usage["chats"]+=1
     return jsonify({"reply":reply(message,hist,p.get("client","default"))})
 @app.route("/api/tasks")
 def tasks():
     c=re.sub(r"[^A-Za-z0-9_-]","",request.args.get("client","default"))[:64] or "default"
     d=load_data(); return jsonify((d.get(c) or {}).get("tasks",[]) if "tasks" not in d else d["tasks"])
+@app.route("/api/usage")
+def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"openai" if os.environ.get("OPENAI_API_KEY") else "free-fallback"})
 @app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"2.1"})
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"2.2"})
 if __name__=="__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)))

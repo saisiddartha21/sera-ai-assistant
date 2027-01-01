@@ -26,3 +26,11 @@ def test_image_honest():
     assert "prompt" in chat("generate image of a cat").lower()
 def test_data_analyzer():
     assert "mean 25" in chat("analyze 10 20 30 40")
+def test_image_gen():
+    r=chat("generate image of purple robot"); assert "image.pollinations.ai" in r
+def test_summarize():
+    assert "Summary" in chat("summarize: "+"Python is great. It is used for AI. Many people learn it daily. Flask builds web apps. "*2)
+def test_csv():
+    assert "CSV analysis" in chat("analyze csv\n10,20\n30,40")
+def test_usage():
+    assert client.get("/api/usage").get_json()["plan"]=="free"
