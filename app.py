@@ -109,7 +109,7 @@ def gemini_reply(message,history=None,custom=""):
     global _last_gemini_error
     if not os.environ.get("GEMINI_API_KEY") or os.environ.get("SERA_DISABLE_LLM")=="1" and not os.environ.get("GEMINI_API_KEY"): return None
     try:
-        r=_gemini_client().models.generate_content(model=gemini_model(),
+        client=_gemini_client(); r=client.models.generate_content(model=gemini_model(),
             contents=_gemini_contents(message,history),config=_gemini_config(custom))
         txt=(getattr(r,"text","") or "").strip()
         if txt: _last_gemini_error=None; return txt[:8000]
@@ -131,7 +131,8 @@ def gemini_vision(raw,mime,question=""):
     try:
         from google.genai import types
         prompt=(question.strip()[:500] or "Describe this image in detail. Transcribe ALL visible text exactly (OCR). Mention objects, people (no identity guessing), colours, layout, and any numbers/dates. If it is a screenshot/document, summarise its content and key points.")
-        r=_gemini_client().models.generate_content(model=gemini_model(),
+        client=_gemini_client()
+        r=client.models.generate_content(model=gemini_model(),
             contents=[{"role":"user","parts":[types.Part.from_text(text=prompt),types.Part.from_bytes(data=raw,mime_type=mime)]}],
             config=types.GenerateContentConfig(system_instruction=SERA_PERSONALITY,temperature=0.4,max_output_tokens=int(os.environ.get("GEMINI_MAX_TOKENS","2048"))))
         txt=(getattr(r,"text","") or "").strip()
