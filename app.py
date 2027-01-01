@@ -315,7 +315,7 @@ def tasks():
 @app.route("/api/usage")
 def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"gemini" if os.environ.get("GEMINI_API_KEY") else "free-fallback","gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 @app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.2","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
+def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.4","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
 try:
     from sera_v3 import register as _register_v3
     _register_v3(app, reply, rate_ok, stream_reply)

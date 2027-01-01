@@ -4,7 +4,7 @@ let clientId=localStorage.getItem('seraClient');if(!clientId){clientId='c'+Math.
 let history=JSON.parse(localStorage.getItem('seraHistory')||'[]'),voiceOn=false,lastUser='';
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const md=s=>{let h=esc(s).replace(/!\[([^\]]*)\]\((https:[^)]+)\)/g,'<img class="genimg" alt="$1" src="$2" loading="lazy">')
- .replace(/```(\w*)\n([\s\S]*?)```/g,'<div class="codeblock"><button class="copycode" type="button">⧉ Copy code</button><button class="previewcode" type="button">👁 Preview</button><pre><code>$2</code></pre></div>')
+ .replace(/```(\w*)\n([\s\S]*?)```/g,(m,lang,code)=>'<div class="codeblock"><span class="codelang">'+(lang||'code')+'</span><button class="copycode" type="button">⧉ Copy code</button><button class="previewcode" type="button">👁 Preview</button><pre><code>'+code.replace(/\b(def|class|return|import|from|if|else|elif|for|while|function|const|let|var|new|print|public|static|void|int|await|async)\b/g,'<span class="tok-k">$1</span>').replace(/(&quot;[^&]*?&quot;|'[^']*')/g,'<span class="tok-s">$1</span>').replace(/\b(\d+)\b/g,'<span class="tok-n">$1</span>')+'</code></pre></div>')
  .replace(/\[([^\]]+)\]\((https:[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>')
  .replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
  // markdown tables -> artifact table
@@ -54,24 +54,26 @@ function renderRecent(){
  list.innerHTML=rows.map(r=>'<div class="recent-item" data-recent="'+esc(r[0])+'"><div class="ic purple">💬</div><div><strong>'+esc(r[0])+'</strong><small>'+esc(r[1])+'</small></div><span>›</span></div>').join('');
  list.querySelectorAll('[data-recent]').forEach(el=>el.onclick=()=>send(el.dataset.recent));
 }
+let _busy=false;
 async function send(message,regen){
+ if(_busy)return; _busy=true;
  show('chat');lastUser=message;
  if(!regen){add(message,'user');history.push({role:'user',content:message})}
  const t=add('','bot');t.querySelector('.bubble').innerHTML='<span class="typing"><i></i><i></i><i></i></span>';
  for(let a=0;a<3;a++){
   try{
-   const ctrl=new AbortController();setTimeout(()=>ctrl.abort(),45000);
+   const ctrl=new AbortController();window._sendCtrl=ctrl;setTimeout(()=>ctrl.abort(),45000);
    const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,history:history.slice(-8),client:clientId,conversation_id:window.currentConv||null}),signal:ctrl.signal});
    const d=await r.json();t.remove();if(d.conversation_id){window.currentConv=d.conversation_id;localStorage.setItem('seraConv',d.conversation_id)}const reply=d.reply||'Reply raledu bro, malli try chey.';
    const row=add('','bot');await streamText(row,reply);history.push({role:'assistant',content:reply});
    localStorage.setItem('seraHistory',JSON.stringify(history.slice(-30)));renderRecent();
    if(voiceOn&&'speechSynthesis' in window)speechSynthesis.speak(new SpeechSynthesisUtterance(reply.replace(/[*`#]/g,'')));
-   return;
-  }catch(e){if(a<2){t.querySelector('.bubble').textContent='⏳ Server waking up… retry chesthunna';await new Promise(s=>setTimeout(s,4000))}}
+   _busy=false;return;
+  }catch(e){if(e.name==='AbortError'){t.remove();add('⏹ Stopped bro.','bot');_busy=false;return}if(a<2){t.querySelector('.bubble').textContent='⏳ Server waking up… retry chesthunna';await new Promise(s=>setTimeout(s,4000))}}
  }
  t.remove();const er=add('Server slow ga undi bro 😅','bot');
  const rt=document.createElement('button');rt.className='copy';rt.textContent='↻ Retry';
- rt.onclick=()=>send(message,true);er.querySelector('.bubble').append(document.createElement('br'),rt);
+ rt.onclick=()=>send(message,true);er.querySelector('.bubble').append(document.createElement('br'),rt);_busy=false;
 }
 document.getElementById('heroForm').addEventListener('submit',e=>{e.preventDefault();const v=document.getElementById('heroInput').value.trim();if(v){document.getElementById('heroInput').value='';send(v)}});
 document.getElementById('form').addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim();if(v){input.value='';send(v)}});
@@ -94,7 +96,8 @@ function welcome(){add("Hi Siddhu! 👋 Nenu **SERA AI** ✨\nCoding, doubts, ta
 async function ping(){try{const r=await fetch('/api/health');const d=await r.json();
  document.getElementById('statusText').textContent='● Online · v'+(d.version||'2');
 }catch(e){document.getElementById('statusText').textContent='● Waking server…'}}
-ping();welcome();renderRecent();
+ping();renderRecent();
+(async()=>{const cid=localStorage.getItem('seraConv');if(cid){try{const d=await(await fetch('/api/conversations/'+cid)).json();if(d.messages&&d.messages.length){history=d.messages;chat.innerHTML='';d.messages.forEach(m=>add(m.content,m.role==='user'?'user':'bot'));show('chat');return}}catch(e){}}welcome()})();
 
 
 // --- Action dock: single overflow menu (fixes mobile toolbar overlap) ---
@@ -115,11 +118,12 @@ async function streamText(row,text){const b=row.querySelector('.bubble');const w
  const sv=document.createElement('button');sv.className='copy';sv.textContent='🔖 Save';sv.onclick=()=>{const lib=JSON.parse(localStorage.getItem('seraLibrary')||'[]');lib.push({text,at:Date.now()});localStorage.setItem('seraLibrary',JSON.stringify(lib));sv.textContent='✅ Saved'};
  const up=document.createElement('button');up.className='copy';up.textContent='👍';up.onclick=()=>{localStorage.setItem('seraFeedback',JSON.stringify([...JSON.parse(localStorage.getItem('seraFeedback')||'[]'),{text:text.slice(0,80),v:1}]));up.textContent='👍 Thanks'};
  const dn=document.createElement('button');dn.className='copy';dn.textContent='👎';dn.onclick=()=>{localStorage.setItem('seraFeedback',JSON.stringify([...JSON.parse(localStorage.getItem('seraFeedback')||'[]'),{text:text.slice(0,80),v:-1}]));dn.textContent='👎 Noted'};
+ const rg=document.createElement('button');rg.className='copy';rg.textContent='↻ Regenerate';rg.onclick=()=>{if(lastUser)send(lastUser,true)};
  const sp=document.createElement('button');sp.className='copy';sp.textContent='🔊 Listen';
  sp.onclick=()=>{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[*`#]/g,'')))};
  const fb=v=>{fetch('/api/csrf').then(r=>r.json()).then(d=>fetch('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':d.csrf},body:JSON.stringify({value:v,text:text.slice(0,200)})})).catch(()=>{})};
  up.addEventListener('click',()=>fb(1));dn.addEventListener('click',()=>fb(-1));
- b.append(document.createElement('br'),c,sv,sp,up,dn);}
+ b.append(document.createElement('br'),c,rg,sv,sp,up,dn);}
 (function toolbar(){
  const bar=document.createElement('div');bar.className='toolbar';
  bar.innerHTML='<button id="tbExport">⬇ Export chat</button><button id="tbTheme">🌙 Theme</button><button id="tbLibrary">🔖 Library</button><button id="tbProject">📁 Save project</button><button id="tbPlans">👑 Plans</button><input id="tbSearch" placeholder="Search history…">';
@@ -159,7 +163,7 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
   const d=await r.json();if(r.ok){msg('Welcome 💜');setTimeout(()=>location.reload(),600)}else msg(d.error||'Failed')}
  modal.querySelector('#aLogin').onclick=()=>auth('/api/auth/login');
  modal.querySelector('#aSignup').onclick=()=>auth('/api/auth/signup');
- bar.querySelector('#v3Stop').onclick=()=>{abortCtrl?.abort();speechSynthesis?.cancel()};
+ bar.querySelector('#v3Stop').onclick=()=>{window._sendCtrl?.abort();abortCtrl?.abort();speechSynthesis?.cancel()};
  bar.querySelector('#v3Edit').onclick=()=>{if(lastUser){show('chat');input.value=lastUser;input.focus()}};
  bar.querySelector('#v3Usage').onclick=async()=>{const d=await (await fetch('/api/usage/detail')).json();show('chat');add('📊 **Usage** plan: '+d.plan+'\n'+JSON.stringify(d.usage),'bot')};
  bar.querySelector('#v3Lib').onclick=async()=>{const d=await (await fetch('/api/library')).json();show('chat');
