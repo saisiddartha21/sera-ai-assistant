@@ -36,3 +36,9 @@ Env: SECRET_KEY, DATABASE_URL, GEMINI_API_KEY, GEMINI_MODEL (optional, default g
 
 ## Phase 2 engineering (v3.6)
 `sera/` package (config/security helpers), `docs/architecture.md`, `docs/database-backup.md`, `.env.example`, `CONTRIBUTING.md`, GitHub Actions CI, `static/js/ui.js` module split, secure session cookie flags. Entry point remains `gunicorn app:app`.
+
+
+## Engineering (Phase 2.5)
+- Core routes are a Flask Blueprint (`sera/routes/core.py`); auth/chat/uploads still in `sera_v3.register` (gradual extraction, endpoints unchanged).
+- Alembic migrations in `migrations/`; see `docs/database-backup.md` (prod: backup + `alembic stamp head` first).
+- CI workflow file is at `.github/workflows/ci.yml` locally; GitHub App cannot push workflow files (403) — owner adds it manually via GitHub web UI (see audit report).

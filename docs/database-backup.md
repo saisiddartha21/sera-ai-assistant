@@ -16,5 +16,14 @@ pg_restore -d "$SCRATCH_DATABASE_URL" sera-backup-YYYY-MM-DD.dump
 2. Create new free Postgres, pg_dump old -> pg_restore new, update
    DATABASE_URL in Render env, redeploy, verify /api/auth/me db=postgresql, or
 3. Move to another free Postgres (Neon/Supabase) the same way.
-Migrations: schema is SQLAlchemy create_all today; Alembic/Flask-Migrate is
-the next step before schema changes — do not hand-edit prod tables.
+## Migrations (Alembic, Phase 2.5)
+- `alembic.ini` + `migrations/` (initial revision 4a654edf3760).
+- Dev verified: upgrade head -> 8 tables, downgrade base -> clean,
+  upgrade head again (rollback procedure works on SQLite dev DB).
+- Production was created by SQLAlchemy create_all, so FIRST run on prod
+  must be `alembic stamp head` (marks current schema, changes nothing),
+  only after a pg_dump backup and owner approval. Never `upgrade` blindly
+  on prod, never hand-edit prod tables.
+- New schema change flow: edit models -> `alembic revision --autogenerate`
+  -> review file -> test upgrade/downgrade on dev -> backup prod ->
+  `DATABASE_URL=<prod> alembic upgrade head` -> verify /api/health.

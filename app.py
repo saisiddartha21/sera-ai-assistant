@@ -18,6 +18,7 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=_is_prod())
 _hits=defaultdict(deque)
 _usage={"chats":0}
+app.config["SERA_USAGE"]=_usage
 def rate_ok(ip,limit=30,window=60):
     now=time.time(); q=_hits[ip]
     while q and q[0]<now-window: q.popleft()
@@ -298,10 +299,8 @@ def chat():
 def tasks():
     c=re.sub(r"[^A-Za-z0-9_-]","",request.args.get("client","default"))[:64] or "default"
     d=load_data(); return jsonify((d.get(c) or {}).get("tasks",[]) if "tasks" not in d else d["tasks"])
-@app.route("/api/usage")
-def usage(): return jsonify({"chats_served":_usage["chats"],"plan":"free","llm":"gemini" if os.environ.get("GEMINI_API_KEY") else "free-fallback","gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
-@app.route("/api/health")
-def health(): return jsonify({"status":"ok","app":"SERA AI Assistant","version":"3.6","gemini":bool(os.environ.get("GEMINI_API_KEY")),"gemini_model":gemini_model() if os.environ.get("GEMINI_API_KEY") else None})
+from sera.routes import core_bp as _core_bp
+app.register_blueprint(_core_bp)
 try:
     from sera_v3 import register as _register_v3
     _register_v3(app, reply, rate_ok, stream_reply)
