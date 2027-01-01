@@ -71,6 +71,17 @@ async function ping(){try{const r=await fetch('/api/health');const d=await r.jso
 }catch(e){document.getElementById('statusText').textContent='● Waking server…'}}
 ping();welcome();renderRecent();
 
+
+// --- Action dock: single overflow menu (fixes mobile toolbar overlap) ---
+const actionDock=document.createElement('div');actionDock.className='action-dock';
+actionDock.innerHTML='<div class="action-panel" id="actionPanel" hidden></div><button class="action-toggle" id="actionToggle" aria-label="More actions" aria-expanded="false">•••</button>';
+document.body.appendChild(actionDock);
+const actionPanel=actionDock.querySelector('#actionPanel');
+const actionToggle=actionDock.querySelector('#actionToggle');
+actionToggle.onclick=e=>{e.stopPropagation();const open=actionPanel.hidden;actionPanel.hidden=!open;actionToggle.setAttribute('aria-expanded',open)};
+document.addEventListener('click',e=>{if(!actionDock.contains(e.target)){actionPanel.hidden=true;actionToggle.setAttribute('aria-expanded','false')}});
+actionPanel.addEventListener('click',e=>{if(e.target.closest('button')){actionPanel.hidden=true;actionToggle.setAttribute('aria-expanded','false')}});
+
 // --- Phase 2 features ---
 async function streamText(row,text){const b=row.querySelector('.bubble');const words=text.split(/(\s+)/);let cur='';
  for(let i=0;i<words.length;i+=6){cur+=words.slice(i,i+6).join('');b.innerHTML=md(cur);chat.scrollTop=chat.scrollHeight;await new Promise(r=>setTimeout(r,18))}
@@ -83,7 +94,7 @@ async function streamText(row,text){const b=row.querySelector('.bubble');const w
 (function toolbar(){
  const bar=document.createElement('div');bar.className='toolbar';
  bar.innerHTML='<button id="tbExport">⬇ Export chat</button><button id="tbTheme">🌙 Theme</button><button id="tbLibrary">🔖 Library</button><button id="tbProject">📁 Save project</button><button id="tbPlans">👑 Plans</button><input id="tbSearch" placeholder="Search history…">';
- document.body.appendChild(bar);
+ actionPanel.appendChild(bar);
  if(localStorage.getItem('seraTheme')==='dark')document.body.classList.add('dark');
  bar.querySelector('#tbTheme').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('seraTheme',document.body.classList.contains('dark')?'dark':'light')};
  bar.querySelector('#tbExport').onclick=()=>{const txt=history.map(h=>(h.role==='user'?'You: ':'SERA: ')+h.content).join('\n\n');
@@ -105,7 +116,7 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
 (function v3ui(){
  const bar=document.createElement('div');bar.className='toolbar v3bar';
  bar.innerHTML='<button id="v3Auth">👤 Login</button><button id="v3Stop">⏹ Stop</button><button id="v3Edit">✏️ Edit last</button><button id="v3Usage">📊 Usage</button><button id="v3Lib">🗂 Library</button>';
- document.body.appendChild(bar);
+ actionPanel.appendChild(bar);
  const modal=document.createElement('div');modal.className='authmodal';modal.hidden=true;
  modal.innerHTML='<div class="authcard"><h2>SERA AI</h2><input id="aName" placeholder="Name (signup)"><input id="aEmail" placeholder="Email"><input id="aPw" type="password" placeholder="Password (min 8)"><div class="authrow"><button id="aLogin">Login</button><button id="aSignup">Sign up</button><button id="aClose">Close</button></div><p id="aMsg"></p></div>';
  document.body.appendChild(modal);
