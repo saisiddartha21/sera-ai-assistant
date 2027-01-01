@@ -90,7 +90,7 @@ def gemini_model(): return os.environ.get("GEMINI_MODEL","gemini-2.5-flash")
 def _gemini_models():
     # Primary env model, then free Flash fallbacks if model retired for this key (404)
     seen=[]; 
-    for m in ["gemini-2.5-flash-lite","gemini-flash-latest",gemini_model(),"gemini-2.0-flash","gemini-2.0-flash-lite","gemini-3-flash-preview"]:
+    for m in ["gemini-3.5-flash-lite","gemini-3.8-flash","gemini-2.5-flash-lite",gemini_model()]:
         if m not in seen: seen.append(m)
     return seen
 def _gemini_contents(message,history):
