@@ -131,7 +131,7 @@ def gemini_vision(raw,mime,question=""):
         from google.genai import types
         prompt=(question.strip()[:500] or "Describe this image in detail. Transcribe ALL visible text exactly (OCR). Mention objects, people (no identity guessing), colours, layout, and any numbers/dates. If it is a screenshot/document, summarise its content and key points.")
         r=_gemini_client().models.generate_content(model=gemini_model(),
-            contents=[{"role":"user","parts":[{"text":prompt},{"inline_data":{"mime_type":mime,"data":raw}}]}],
+            contents=[prompt,types.Part.from_bytes(data=raw,mime_type=mime)],
             config=types.GenerateContentConfig(system_instruction=SERA_PERSONALITY,temperature=0.4,max_output_tokens=int(os.environ.get("GEMINI_MAX_TOKENS","2048"))))
         txt=(getattr(r,"text","") or "").strip()
         if txt: _last_gemini_error=None; return txt[:8000]
