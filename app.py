@@ -288,7 +288,15 @@ def chat():
         try:
             from sera_v3 import db as _db, Upload as _Up, owner_key as _ok, doc_answer as _da
             _u=_db().query(_Up).filter_by(owner=_ok()).order_by(_Up.id.desc()).first()
-            out=_da(_u.text or "",message[4:]) if _u else "Mundu document upload chey bro 📎"
+            if not _u: out="Mundu document upload chey bro 📎"
+            else:
+                from sera_v3 import data_answer as _data
+                _da2=_data(_u.text or "",message[4:]) if _u.kind in ("csv","excel") else None
+                if _da2=="CHART": out=f"📈 Chart ready bro:\n\n![chart](/api/files/{_u.id}/chart.svg)"
+                elif _da2: out=_da2
+                else:
+                    _qa=app.config.get("SERA_DOC_QA")
+                    out=(_qa(_u.filename,_u.text,message[4:]) if _qa and (_u.text or "").strip() else None) or _da(_u.text or "",message[4:])
         except Exception: out=None
     if out is None:
         custom=""
@@ -308,6 +316,16 @@ app.register_blueprint(_core_bp)
 try:
     from sera_v3 import register as _register_v3
     _register_v3(app, reply, rate_ok, stream_reply)
+    def _doc_qa(filename,text,question):
+        # Relevant chunks only (token/cost control): score paragraphs vs question, cap 12k chars
+        words={w for w in re.findall(r"[a-z]{3,}",question.lower())}
+        paras=[x.strip() for x in re.split(r"\n\s*\n|\n",text) if x.strip()]
+        scored=sorted(paras,key=lambda x:-len(words & set(re.findall(r"[a-z]{3,}",x.lower()))))
+        ctx="\n".join(scored[:40])[:12000] if scored else text[:12000]
+        prompt=(f"Answer ONLY from this document '{filename}'. If answer not in document, say exactly: Document lo aa answer ledu bro. "
+                f"Quote key numbers exactly, never invent. Cite as (source: {filename}).\n\nDOCUMENT:\n{ctx}\n\nQUESTION: {question}")
+        return gemini_reply(prompt,[]) or llm_reply(prompt,[])
+    app.config["SERA_DOC_QA"]=_doc_qa
 except Exception as _e:
     print("SERA v3 disabled:", _e)
 if __name__=="__main__":

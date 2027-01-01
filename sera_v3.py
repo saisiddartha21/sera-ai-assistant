@@ -108,25 +108,41 @@ def analyze_frame(df):
     num=df.select_dtypes(include="number")
     for c in num.columns[:8]:
         s=num[c].dropna()
-        if len(s): lines.append(f"• **{c}**: mean {s.mean():.2f}, median {s.median():g}, min {s.min():g}, max {s.max():g}, missing {int(df[c].isna().sum())}")
+        if len(s): lines.append(f"• **{c}**: total {s.sum():g}, mean {s.mean():.2f}, median {s.median():g}, min {s.min():g}, max {s.max():g}, std {s.std():.2f}" if len(s)>1 else f"• **{c}**: total {s.sum():g}, mean {s.mean():.2f}, missing {int(df[c].isna().sum())}")
+    for c in df.select_dtypes(exclude="number").columns[:3]:
+        top=df[c].dropna().astype(str).value_counts().head(3)
+        if len(top): lines.append(f"• **{c}** top: "+", ".join(f"{k} ({v})" for k,v in top.items()))
     lines.append("\nPreview:\n```\n"+df.head(5).to_string(index=False)[:1200]+"\n```")
+    lines.append("Chart: Library lo file open chesi Chart tap chey, leka `doc: chart` adugu.")
     return "\n".join(lines)
 
 def extract_upload(filename,raw):
+    if not raw: raise ValueError("File empty undi bro, content unna file upload chey.")
     ext=filename.rsplit(".",1)[-1].lower() if "." in filename else ""
     if ext=="csv":
         import pandas as pd
-        df=pd.read_csv(io.BytesIO(raw)); return "csv",analyze_frame(df),df.head(200).to_csv(index=False)
+        try: df=pd.read_csv(io.BytesIO(raw))
+        except Exception: raise ValueError("CSV read avvaledu bro, file corrupt/format tappu ayundachu.")
+        if df.empty or not len(df.columns): raise ValueError("CSV lo data ledu bro.")
+        return "csv",analyze_frame(df),df.head(200).to_csv(index=False)
     if ext in ("xlsx","xls"):
         import pandas as pd
-        df=pd.read_excel(io.BytesIO(raw)); return "excel",analyze_frame(df),df.head(200).to_csv(index=False)
+        if ext=="xlsx" and raw[:2]!=b"PK": raise ValueError("XLSX file corrupt bro (valid Excel kaadu).")
+        try: df=pd.read_excel(io.BytesIO(raw))
+        except Exception: raise ValueError("Excel read avvaledu bro, file corrupt ayundachu.")
+        if df.empty or not len(df.columns): raise ValueError("Excel lo data ledu bro.")
+        return "excel",analyze_frame(df),df.head(200).to_csv(index=False)
     if ext=="pdf":
+        if raw[:4]!=b"%PDF": raise ValueError("PDF file corrupt bro (valid PDF kaadu).")
         from pypdf import PdfReader
-        text="\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(raw)).pages)[:60000]
+        try: _pages=PdfReader(io.BytesIO(raw)).pages
+        except Exception: raise ValueError("PDF read avvaledu bro, corrupt/protected ayundachu.")
+        text="\n".join((p.extract_text() or "") for p in _pages)[:60000]
         return "pdf",summarize_text(text),text
     if ext in ("txt","md"):
         text=raw.decode("utf-8","ignore")[:60000]; return "text",summarize_text(text),text
     if ext=="docx":
+        if raw[:2]!=b"PK": raise ValueError("DOCX file corrupt bro (valid Word kaadu).")
         try:
             z=zipfile.ZipFile(io.BytesIO(raw)); root=ET.fromstring(z.read("word/document.xml"))
             ns="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -158,6 +174,34 @@ def doc_answer(text,question):
     best=[s.strip() for s in scored[:3] if s.strip() and words & set(re.findall(r"[a-z]{3,}",s.lower()))]
     return ("📄 **Document nunchi:**\n"+"\n".join("- "+b[:400] for b in best)) if best else "Document lo aa answer dorakaledu bro."
 
+def data_answer(text,question):
+    """Deterministic stats from stored CSV text — never fabricate numbers."""
+    try:
+        import pandas as pd
+        df=pd.read_csv(io.StringIO(text))
+    except Exception: return None
+    q=question.lower(); num=df.select_dtypes(include="number")
+    if not len(num.columns): return None
+    col=next((c for c in num.columns if str(c).lower() in q),num.columns[0])
+    s=num[col].dropna()
+    if any(w in q for w in ("total","sum","mottham")): return f"📊 **{col} total = {s.sum():g}** ({len(s)} values nunchi calculate chesa)"
+    if any(w in q for w in ("average","mean","avg")): return f"📊 **{col} average = {s.mean():.2f}**"
+    if "median" in q: return f"📊 **{col} median = {s.median():g}**"
+    if any(w in q for w in ("max","highest","maximum","ekkuva")): return f"📊 **{col} max = {s.max():g}**"
+    if any(w in q for w in ("min","lowest","minimum","takkuva")): return f"📊 **{col} min = {s.min():g}**"
+    if any(w in q for w in ("how many","rows","count","enni")): return f"📊 **{len(df)} rows × {len(df.columns)} columns**: {', '.join(map(str,df.columns))}"
+    if "chart" in q or "graph" in q: return "CHART"
+    return None
+def chart_svg(text,title="Chart"):
+    import pandas as pd
+    df=pd.read_csv(io.StringIO(text)); num=df.select_dtypes(include="number")
+    if not len(num.columns): raise ValueError("Chart ki numeric column ledu")
+    col=num.columns[0]; vals=num[col].dropna().head(12); labels=[str(x)[:10] for x in df.loc[vals.index,df.columns[0]]] if len(df.columns)>1 else [str(i) for i in vals.index]
+    mx=max(vals.max(),1); bars=""
+    for i,(lab,v) in enumerate(zip(labels,vals)):
+        h=max(2,int(180*float(v)/mx)); x=40+i*52
+        bars+=f'<rect x="{x}" y="{220-h}" width="36" height="{h}" rx="6" fill="#5146E5"/><text x="{x+18}" y="240" font-size="10" text-anchor="middle" fill="#555">{html.escape(lab)}</text><text x="{x+18}" y="{212-h}" font-size="10" text-anchor="middle" fill="#17182B">{float(v):g}</text>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{max(320,60+len(vals)*52)}" height="260" style="background:#fff;font-family:sans-serif"><text x="20" y="24" font-size="15" font-weight="700" fill="#17182B">{html.escape(title)} — {html.escape(str(col))}</text>{bars}</svg>'
 _MEM_PATTERNS=[r"(?i)remember(?: that)?[:\s]+(.+)",r"(?i)my name is\s+(.+)",r"(?i)na peru\s+(.+)",r"(?i)i live in\s+(.+)",r"(?i)i prefer\s+(.+)",r"(?i)my favou?rite\s+(.+)",r"(?i)naku\s+(.+)\s+istam",r"(?i)i am (?:a |an )?(.+)"]
 _SENSITIVE=re.compile(r"(?i)password|otp|api.?key|secret|token|aadhaar|pan card|bank|account number|card number|cvv|pin\b|salary|phone|mobile number|email|address|ssn")
 _TRANSIENT=re.compile(r"(?i)^i am (confused|happy|sad|tired|busy|hungry|angry|bored|sick|fine|ok|okay|here|ready|done|waiting|thinking|asking|trying|going|coming|working|studying|learning)\b")
@@ -374,8 +418,45 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         if (e:=need_csrf()): return e
         up=db().query(Upload).filter_by(id=did,owner=owner_key()).first()
         if not up: return jsonify({"error":"Not found"}),404
-        q=str((request.get_json(silent=True) or {}).get("question",""))[:500]
-        return jsonify({"answer":doc_answer(up.text or "",q)})
+        q=str((request.get_json(silent=True) or {}).get("question","")).strip()[:500]
+        if not q: return jsonify({"error":"question kavali"}),400
+        if up.kind in ("csv","excel"):
+            da=data_answer(up.text or "",q)
+            if da=="CHART": return jsonify({"answer":f"📈 Chart ready bro:\n\n![chart](/api/files/{up.id}/chart.svg)","chart":f"/api/files/{up.id}/chart.svg"})
+            if da: return jsonify({"answer":da,"source":up.filename})
+        qa=app.config.get("SERA_DOC_QA")
+        if qa and (up.text or "").strip():
+            try:
+                ans=qa(up.filename,up.text,q)
+                if ans: return jsonify({"answer":ans,"source":up.filename,"grounded":True})
+            except Exception: pass
+        return jsonify({"answer":doc_answer(up.text or "",q),"source":up.filename})
+    @app.route("/api/files")
+    def files_list():
+        rows=db().query(Upload).filter_by(owner=owner_key()).order_by(Upload.id.desc()).limit(50).all()
+        return jsonify([{"id":u.id,"filename":u.filename,"kind":u.kind,"summary":u.summary,
+                         "created":u.created.isoformat() if u.created else None} for u in rows])
+    @app.route("/api/files/<int:fid>",methods=["DELETE"])
+    def file_delete(fid):
+        if (e:=need_csrf()): return e
+        s=db(); u=s.query(Upload).filter_by(id=fid,owner=owner_key()).first()
+        if not u: return jsonify({"error":"Not found"}),404
+        s.delete(u); s.commit(); return jsonify({"ok":True})
+    @app.route("/api/files/<int:fid>/download")
+    def file_download(fid):
+        u=db().query(Upload).filter_by(id=fid,owner=owner_key()).first()
+        if not u: return jsonify({"error":"Not found"}),404
+        ext="csv" if u.kind in ("csv","excel") else "txt"
+        body=(u.text or u.summary or "")
+        return Response(body,mimetype="text/csv" if ext=="csv" else "text/plain",
+            headers={"Content-Disposition":f'attachment; filename="{u.filename.rsplit(".",1)[0]}-extracted.{ext}"'})
+    @app.route("/api/files/<int:fid>/chart.svg")
+    def file_chart(fid):
+        u=db().query(Upload).filter_by(id=fid,owner=owner_key()).first()
+        if not u: return jsonify({"error":"Not found"}),404
+        try: svg=chart_svg(u.text or "",u.filename)
+        except Exception as ex: return jsonify({"error":str(ex)}),400
+        return Response(svg,mimetype="image/svg+xml")
     @app.route("/api/library")
     def library():
         s=db(); owner=owner_key()
