@@ -82,29 +82,37 @@ def safe_calc(expr):
         raise ValueError
     return ev(ast.parse(expr,mode="eval"))
 
+_llm_cache={}
+def _post_json(url,payload,headers=None,timeout=20):
+    req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})})
+    with urllib.request.urlopen(req,timeout=timeout) as r: return json.loads(r.read().decode("utf-8","ignore"))
 def llm_reply(message,history):
-    """Free Pollinations (no key) or OpenAI if key set. Returns None on any failure."""
+    """Provider chain: own keys (Groq/Gemini/OpenAI) -> Kilo keyless -> Pollinations -> LLM7. Cache+retry."""
     if os.environ.get("SERA_DISABLE_LLM"): return None
-    system="You are SERA AI, a friendly assistant built by Marripelli Sai Siddartha. Reply helpfully, concise, in user's language (English/Tanglish/Telugu). Use markdown when useful."
+    cache_key=message.strip().lower()[:300]
+    if cache_key in _llm_cache and time.time()-_llm_cache[cache_key][0]<3600: return _llm_cache[cache_key][1]
+    system="You are SERA AI, friendly assistant built by Marripelli Sai Siddartha. Reply helpfully, concise, in user language (English/Tanglish/Telugu). Markdown when useful."
     msgs=[{"role":"system","content":system}]+(history or [])[-6:]+[{"role":"user","content":message}]
-    key=os.environ.get("OPENAI_API_KEY")
+    providers=[]
+    if os.environ.get("GROQ_API_KEY"): providers.append(("https://api.groq.com/openai/v1/chat/completions",os.environ.get("GROQ_MODEL","llama-3.3-70b-versatile"),{"Authorization":"Bearer "+os.environ["GROQ_API_KEY"]}))
+    if os.environ.get("GEMINI_API_KEY"): providers.append(("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",os.environ.get("GEMINI_MODEL","gemini-2.5-flash"),{"Authorization":"Bearer "+os.environ["GEMINI_API_KEY"]}))
+    if os.environ.get("OPENAI_API_KEY"): providers.append(("https://api.openai.com/v1/chat/completions",os.environ.get("OPENAI_MODEL","gpt-4o-mini"),{"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"]}))
+    providers.append(("https://api.kilo.ai/api/gateway/chat/completions","kilo-auto/free",{}))
+    providers.append(("https://api.llm7.io/v1/chat/completions","default",{}))
+    for url,model,headers in providers:
+        for attempt in range(2):
+            try:
+                d=_post_json(url,{"model":model,"messages":msgs},headers,timeout=22)
+                txt=d["choices"][0]["message"]["content"].strip()
+                if txt: _llm_cache[cache_key]=(time.time(),txt[:6000]); return txt[:6000]
+            except Exception:
+                if attempt==0: time.sleep(1)
     try:
-        if key:
-            url="https://api.openai.com/v1/chat/completions"; model=os.environ.get("OPENAI_MODEL","gpt-4o-mini")
-            headers={"Content-Type":"application/json","Authorization":f"Bearer {key}"}
-        else:
-            url="https://text.pollinations.ai/"; model="openai"; headers={"Content-Type":"application/json"}
-        req=urllib.request.Request(url,data=json.dumps({"model":model,"messages":msgs}).encode(),headers=headers)
-        with urllib.request.urlopen(req,timeout=14) as r:
-            raw=r.read().decode("utf-8","ignore").strip()
-        if not raw or raw.startswith("{") and "SERVICE_UNAVAILABLE" in raw: return None
-        try:
-            d=json.loads(raw); txt=d["choices"][0]["message"]["content"].strip()
-            return txt or None
-        except Exception:
-            return raw[:4000] if len(raw)>2 and not raw.startswith("{") else None
-    except Exception:
-        return None
+        q=urllib.parse.quote(system+"\nUser: "+message)
+        with urllib.request.urlopen("https://text.pollinations.ai/"+q,timeout=22) as r: txt=r.read().decode("utf-8","ignore").strip()
+        if txt and len(txt)>2 and "Payment Required" not in txt: _llm_cache[cache_key]=(time.time(),txt[:6000]); return txt[:6000]
+    except Exception: pass
+    return None
 
 def reply(message,history=None,client="default"):
     client=re.sub(r"[^A-Za-z0-9_-]","",str(client))[:64] or "default"
@@ -199,8 +207,9 @@ def reply(message,history=None,client="default"):
         if k.strip() and re.search(r"\b"+re.escape(k.strip())+r"\b",msg): return v
     ai=llm_reply(raw,history)
     if ai: return ai
-    return (f"Bro, **'{raw[:80]}'** gurinchi na local brain lo direct answer ledu, free AI service ippudu busy/rate-limit lo undi. "
-            "Kani nenu coding, math, tasks, Python/SQL/AI explanations lo strong. Konchem detail ga adugu, leka `help` type chey — try chestha! 💜")
+    if raw.endswith("?") or msg.strip().split()[0:1] and msg.strip().split()[0] in ("what","why","how","when","where","who","enti","ela","enduku"):
+        return f"Bro, **{raw[:100]}** — free AI providers anni ippudu busy unnayi, 30 seconds wait chesi malli adugu, definite ga answer istha. Meanwhile coding/math/tasks immediate ga chestha 💜"
+    return f"Ardham ayindi bro: **{raw[:100]}**. Deeni gurinchi inka detail cheppu, leka question ga adugu — full ga explain chestha. `help` type chesthe na features chupistha 💜"
 
 @app.route("/")
 def index(): return render_template("index.html")
