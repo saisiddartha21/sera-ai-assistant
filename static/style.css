@@ -176,3 +176,49 @@ body.dark .action-panel,body.dark .action-toggle{background:#23234a;border-color
 @media(max-width:820px){.drawer{visibility:hidden;transition:transform .25s ease,visibility .25s}.drawer.open{visibility:visible}}
 
 .math{font-family:Georgia,serif;font-style:italic;background:var(--lav);padding:1px 6px;border-radius:6px}.math-block{display:block;text-align:center;padding:10px;margin:8px 0;font-size:1.05em}
+
+/* ===== Premium design system v4.6 (7 prompts) =====
+ 1 Design system: 3 colours (white / ink / purple + tints), 2 fonts (Plus Jakarta Sans display, Inter body)
+ 2 8-point grid: spacing tokens 8/16/24/32/40/48/64
+ 3 Type scale: 3 sizes — display / body / label
+ 4 60-30-10: 60% white, 30% lavender surfaces, 10% purple accent */
+:root{--c-white:#FFFFFF;--c-ink:#17182B;--c-accent:#5146E5;--c-accent-soft:#EDEBFF;--c-bg:#F8F9FF;--c-muted:#6B6F86;--c-line:#E9EAF2;
+--s1:8px;--s2:16px;--s3:24px;--s4:32px;--s5:40px;--s6:48px;--s8:64px;
+--t-display:clamp(32px,4.4vw,48px);--t-body:16px;--t-label:12px;
+--font-display:"Plus Jakarta Sans",Inter,system-ui,sans-serif;--font-body:Inter,system-ui,sans-serif;
+--radius:16px;--shadow:0 16px 40px rgba(81,70,229,.10);--ease:cubic-bezier(.22,1,.36,1)}
+body{font-family:var(--font-body);font-size:var(--t-body);background:var(--c-bg);color:var(--c-ink)}
+h1,h2,h3,.brand,.drawer-head{font-family:var(--font-display)}
+.hero h1{font-size:var(--t-display);line-height:1.08;letter-spacing:-.02em}
+.hero p{font-size:var(--t-body);color:var(--c-muted)}
+small,.foot,.codelang,.profile small,.drawer-profile small{font-size:var(--t-label)}
+main{padding:var(--s3) var(--s4) var(--s5)}
+.hero{padding:var(--s6) var(--s1) var(--s2);border-radius:var(--s3)}
+.section{margin-top:var(--s5)}.cards{gap:var(--s2)}.cards article{padding:var(--s3);border-radius:var(--radius)}
+.side{padding:var(--s3) var(--s2);gap:var(--s2)}.side nav{gap:var(--s1)}
+.chips{gap:var(--s1);margin-top:var(--s2)}.chips button{padding:var(--s1) var(--s2)}
+.prompt{padding:var(--s1) var(--s1) var(--s1) var(--s3);gap:var(--s1);box-shadow:var(--shadow)}
+#chat{gap:var(--s2);padding:var(--s3) var(--s1)}.bubble{padding:var(--s2);border-radius:var(--radius);line-height:1.6}
+.recent-item{padding:var(--s2);margin-bottom:var(--s1);border-radius:var(--radius)}
+/* 60-30-10: lavender icon tiles unified (was rainbow), purple only for action/accent */
+.ic{background:var(--c-accent-soft)!important;color:var(--c-accent)!important}
+.cards article:hover,.recent-item:hover{border-color:#C9C3FF;box-shadow:var(--shadow)}
+/* 5 Three.js hero canvas */
+#hero3d{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.55}
+.hero>*{position:relative;z-index:1}.hero>#hero3d{z-index:0}
+.hero-logo{opacity:.14}
+/* 6 GSAP reveal initial state (JS animates; no-JS stays visible via .gsap-on gate) */
+.gsap-on .reveal{opacity:0;transform:translateY(24px)}
+/* 7 Micro-interactions: hover lift, press, focus, success */
+button,.cards article,.recent-item,.chips button{transition:transform .18s var(--ease),box-shadow .18s var(--ease),background .18s,border-color .18s,filter .18s}
+button:active,.cards article:active{transform:scale(.97)}
+.cards article:hover{transform:translateY(-4px)}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}
+.newchat:hover,.drawer-new:hover,.sendbtn:hover,.wavebtn:hover{filter:brightness(1.12);transform:translateY(-1px)}
+.prompt:focus-within{border-color:#C9C3FF;box-shadow:0 16px 44px rgba(81,70,229,.16)}
+.ripple{position:relative;overflow:hidden}.ripple-ink{position:absolute;border-radius:50%;background:rgba(81,70,229,.22);transform:scale(0);animation:ripple .55s var(--ease) forwards;pointer-events:none}
+@keyframes ripple{to{transform:scale(2.6);opacity:0}}
+.copy.success,.copycode.success{color:#059669!important}
+@media(max-width:820px){main{padding:var(--s2)} .hero{padding:var(--s4) var(--s1) var(--s2)} .cards article{padding:var(--s2)}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important} #hero3d{display:none}}
+body.dark{--c-bg:#14142B;--c-white:#23234A;--c-ink:#EEEEFF;--c-line:#3A3A6E}

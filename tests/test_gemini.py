@@ -7,7 +7,7 @@ class FakeChunk:
     def __init__(self, text): self.text = text
 class FakeModels:
     def generate_content(self, model, contents, config):
-        assert model == "gemini-test"
+        assert model  # model chain tries current flash models before env fallback
         assert contents[-1]["parts"][0]["text"] == "explain that again"
         assert contents[0]["role"] == "user" and contents[1]["role"] == "model"
         return FakeChunk("Gemini answer with context")
@@ -50,7 +50,7 @@ def test_no_key_fallback_health(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     c = sera.app.test_client()
     d = c.get("/api/health").get_json()
-    assert d["gemini"] is False and d["version"] in ("3.1","3.7","3.9","4.1","4.2","4.3","4.4","4.5")
+    assert d["gemini"] is False and d["version"] in ("3.1","3.7","3.9","4.1","4.2","4.3","4.4","4.5","4.6")
 
 def test_rename_search_delete_conversation():
     c = sera.app.test_client()
