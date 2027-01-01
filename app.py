@@ -19,6 +19,7 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",
 _hits=defaultdict(deque)
 _usage={"chats":0}
 app.config["SERA_USAGE"]=_usage
+app.config["SERA_GEMINI_ERROR"]=lambda: _last_gemini_error
 def rate_ok(ip,limit=30,window=60):
     now=time.time(); q=_hits[ip]
     while q and q[0]<now-window: q.popleft()
@@ -138,6 +139,7 @@ def gemini_vision(raw,mime,question=""):
         _last_gemini_error="empty"
     except Exception as e:
         _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
+        log.warning("gemini vision failed: %s %s",type(e).__name__,str(e)[:200])
     return None
 def _post_json(url,payload,headers=None,timeout=20):
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})})
@@ -346,6 +348,8 @@ def stream_reply(message,history=None,client="default",custom=""):
     for w in re.findall(r"\S+\s*",text): yield w
 @app.route("/")
 def index(): return render_template("index.html")
+@app.route("/login")
+def login_page(): return render_template("login.html")
 @app.route("/api/chat",methods=["POST"])
 def chat():
     if not rate_ok(request.headers.get("X-Forwarded-For",request.remote_addr or "?").split(",")[0].strip()):

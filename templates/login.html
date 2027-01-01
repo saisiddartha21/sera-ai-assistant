@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Login — SERA AI</title><link rel="stylesheet" href="/static/css/style.css?v=4.5">
+<style>body{font-family:Inter,system-ui,sans-serif;background:#F8F9FF;color:#17182B;display:grid;place-items:center;min-height:100dvh;margin:0}
+.card{background:#fff;border:1px solid #E9EAF2;border-radius:16px;padding:28px;width:min(92vw,380px);box-shadow:0 12px 40px rgba(81,70,229,.08)}
+h1{font-size:22px;margin:0 0 4px}.sub{color:#777B91;margin:0 0 18px;font-size:14px}
+label{display:block;font-size:13px;font-weight:600;margin:12px 0 6px}
+input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #E9EAF2;border-radius:12px;font-size:16px}
+button{width:100%;margin-top:18px;padding:13px;border:0;border-radius:12px;background:#5146E5;color:#fff;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6}.err{color:#c0392b;font-size:14px;min-height:20px;margin-top:10px}
+a{color:#5146E5;text-decoration:none;font-size:14px}.row{display:flex;justify-content:space-between;margin-top:14px}</style></head>
+<body><main class="card"><h1>SERA AI</h1><p class="sub">Welcome back. Login chey bro.</p>
+<form id="f"><label for="email">Email</label><input id="email" type="email" required autocomplete="email">
+<label for="password">Password</label><input id="password" type="password" required minlength="8" autocomplete="current-password">
+<button id="btn" type="submit">Login</button><div class="err" id="err" role="alert"></div></form>
+<div class="row"><a href="/">← Back to chat</a><a href="/?auth=signup">Create account</a></div></main>
+<script>
+document.getElementById('f').addEventListener('submit',async e=>{
+ e.preventDefault();const btn=document.getElementById('btn'),err=document.getElementById('err');
+ btn.disabled=true;btn.textContent='Logging in…';err.textContent='';
+ try{
+  const tok=(await (await fetch('/api/csrf')).json()).csrf;
+  const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':tok},
+   body:JSON.stringify({email:document.getElementById('email').value.trim(),password:document.getElementById('password').value})});
+  const d=await r.json();
+  if(r.ok){location.href='/'}else{err.textContent=d.error||'Login failed'}
+ }catch(_){err.textContent='Network error, malli try chey'}
+ btn.disabled=false;btn.textContent='Login';
+});
+</script></body></html>

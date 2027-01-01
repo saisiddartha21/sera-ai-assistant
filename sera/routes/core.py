@@ -9,7 +9,8 @@ core_bp = Blueprint("core", __name__)
 def health():
     key = bool(os.environ.get("GEMINI_API_KEY"))
     return jsonify({"status": "ok", "app": "SERA AI Assistant", "version": "4.5",
-                    "gemini": key, "gemini_model": gemini_model() if key else None})
+                    "gemini": key, "gemini_model": gemini_model() if key else None,
+                    "gemini_error": (current_app.config.get("SERA_GEMINI_ERROR") or (lambda: None))()})
 
 @core_bp.route("/api/usage")
 def usage():
