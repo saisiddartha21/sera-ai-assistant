@@ -44,6 +44,9 @@ class Notification(Base):
     __tablename__="notifications"; id=Column(Integer,primary_key=True)
     owner=Column(String(80),index=True); text=Column(String(300)); read=Column(Boolean,default=False)
     created=Column(DateTime,default=now)
+class Memory(Base):
+    __tablename__="memories"; id=Column(Integer,primary_key=True)
+    owner=Column(String(80),index=True); text=Column(Text); created=Column(DateTime,default=now)
 class Usage(Base):
     __tablename__="usage"; id=Column(Integer,primary_key=True)
     owner=Column(String(80),index=True); action=Column(String(40)); created=Column(DateTime,default=now)
@@ -155,12 +158,44 @@ def doc_answer(text,question):
     best=[s.strip() for s in scored[:3] if s.strip() and words & set(re.findall(r"[a-z]{3,}",s.lower()))]
     return ("📄 **Document nunchi:**\n"+"\n".join("- "+b[:400] for b in best)) if best else "Document lo aa answer dorakaledu bro."
 
+_MEM_PATTERNS=[r"(?i)remember(?: that)?[:\s]+(.+)",r"(?i)my name is\s+(.+)",r"(?i)na peru\s+(.+)",r"(?i)i live in\s+(.+)",r"(?i)i prefer\s+(.+)",r"(?i)my favou?rite\s+(.+)",r"(?i)naku\s+(.+)\s+istam",r"(?i)i am (?:a |an )?(.+)"]
+def extract_memory(message):
+    msg=message.strip().rstrip(".")
+    for pat in _MEM_PATTERNS:
+        m=re.search(pat,msg)
+        if m:
+            fact=m.group(0).strip()[:300]
+            if 4<len(fact)<300 and "?" not in fact: return fact
+    return None
+def save_memory(owner,text):
+    if not text: return None
+    s=db()
+    if s.query(Memory).filter_by(owner=owner,text=text).first(): return None
+    if s.query(Memory).filter_by(owner=owner).count()>=50:
+        old=s.query(Memory).filter_by(owner=owner).order_by(Memory.id).first(); s.delete(old)
+    m=Memory(owner=owner,text=text); s.add(m); s.commit(); return m.id
+def memories_for(owner,query="",limit=20):
+    rows=db().query(Memory).filter_by(owner=owner).order_by(Memory.id.desc()).limit(50).all()
+    if query:
+        words={w for w in re.findall(r"[a-z]{3,}",query.lower())}
+        rows=sorted(rows,key=lambda r:-len(words & set(re.findall(r"[a-z]{3,}",r.text.lower()))))
+    return rows[:limit]
 def get_history(conv_id,limit=12):
     """DB conversation context for current owner only."""
     s=db(); c=s.query(Conversation).filter_by(id=conv_id,owner=owner_key()).first()
     if not c: return []
-    msgs=s.query(Message).filter_by(conv_id=c.id).order_by(Message.id.desc()).limit(limit).all()
-    return [{"role":m.role,"content":m.content} for m in reversed(msgs)]
+    all_msgs=s.query(Message).filter_by(conv_id=c.id).order_by(Message.id).all()
+    recent=all_msgs[-limit:]; older=all_msgs[:-limit] if len(all_msgs)>limit else []
+    hist=[]
+    if older:
+        # extractive summary of older turns (no extra LLM cost/quota)
+        bits=[]
+        for m in older[-30:]:
+            first=re.split(r"(?<=[.!?])\s+",m.content.strip())[0][:160]
+            if first: bits.append(("User: " if m.role=="user" else "SERA: ")+first)
+        hist.append({"role":"user","content":"[Summary of earlier conversation — use for follow-ups like 'explain that again'] "+" | ".join(bits)[:3000]})
+    hist+=[{"role":m.role,"content":m.content} for m in recent]
+    return hist
 
 def register(app, reply_fn, rate_ok, stream_fn=None):
     app.secret_key=os.environ.get("SECRET_KEY") or os.environ.get("AUTH_SECRET") or "sera-dev-only-change-me"
@@ -246,6 +281,13 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
             s.add_all([Message(conv_id=conv.id,role="user",content=message),
                        Message(conv_id=conv.id,role="assistant",content=reply_text)])
             s.add(Usage(owner=owner,action="chat"))
+            try:
+                fact=extract_memory(message)
+                if fact and not s.query(Memory).filter_by(owner=owner,text=fact).first():
+                    if s.query(Memory).filter_by(owner=owner).count()>=50:
+                        s.delete(s.query(Memory).filter_by(owner=owner).order_by(Memory.id).first())
+                    s.add(Memory(owner=owner,text=fact))
+            except Exception: pass
             if "image.pollinations.ai" in reply_text:
                 m=re.search(r"!\[[^\]]*\]\((https:[^)]+)\)",reply_text)
                 if m: s.add(Saved(owner=owner,kind="image",title=message[:80],content=m.group(1)))
@@ -397,8 +439,35 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
             cur["custom_instructions"]=val; u.settings=json.dumps(cur); s.commit()
         else: session["custom_instructions"]=val
         return jsonify({"ok":True})
-    app.config["SERA_CUSTOM"]=lambda: (json.loads(db().get(User,session["uid"]).settings or "{}").get("custom_instructions","")
-        if session.get("uid") and db().get(User,session["uid"]) else session.get("custom_instructions",""))
+    def _custom_with_memory():
+        base=(json.loads(db().get(User,session["uid"]).settings or "{}").get("custom_instructions","")
+            if session.get("uid") and db().get(User,session["uid"]) else session.get("custom_instructions",""))
+        try:
+            mems=[m.text for m in memories_for(owner_key())]
+            if mems: base=(base+"\nKnown user memories (use naturally, do not recite unless asked): "+"; ".join(mems))[:2500]
+        except Exception: pass
+        return base
+    app.config["SERA_CUSTOM"]=_custom_with_memory
+    @app.route("/api/memories",methods=["GET","POST"])
+    def memories():
+        if request.method=="POST":
+            if (e:=need_csrf()): return e
+            text=str((request.get_json(silent=True) or {}).get("text","")).strip()[:300]
+            if len(text)<3: return jsonify({"error":"memory text kavali"}),400
+            mid=save_memory(owner_key(),text)
+            return jsonify({"ok":True,"id":mid})
+        return jsonify([{"id":m.id,"text":m.text} for m in memories_for(owner_key(),limit=50)])
+    @app.route("/api/memories/<int:mid>",methods=["DELETE"])
+    def memory_del(mid):
+        if (e:=need_csrf()): return e
+        s=db(); m=s.query(Memory).filter_by(id=mid,owner=owner_key()).first()
+        if not m: return jsonify({"error":"Not found"}),404
+        s.delete(m); s.commit(); return jsonify({"ok":True})
+    @app.route("/api/memories",methods=["DELETE"])
+    def memories_clear():
+        if (e:=need_csrf()): return e
+        db().query(Memory).filter_by(owner=owner_key()).delete(); db().commit()
+        return jsonify({"ok":True})
     @app.route("/api/conversations/<int:cid>/branch",methods=["POST"])
     def branch_conversation(cid):
         """Edit/branch: copy messages up to index into new conversation; optional edited user message replaces that point."""
@@ -429,7 +498,8 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
         data={"owner":owner,"conversations":[{"id":c.id,"title":c.title,
             "messages":[{"role":m.role,"content":m.content} for m in s.query(Message).filter_by(conv_id=c.id).order_by(Message.id).all()]} for c in convs],
             "uploads":[{"filename":u.filename,"kind":u.kind,"summary":u.summary} for u in s.query(Upload).filter_by(owner=owner).all()],
-            "saved":[{"kind":x.kind,"title":x.title,"content":x.content} for x in s.query(Saved).filter_by(owner=owner).all()]}
+            "saved":[{"kind":x.kind,"title":x.title,"content":x.content} for x in s.query(Saved).filter_by(owner=owner).all()],
+            "memories":[m.text for m in s.query(Memory).filter_by(owner=owner).all()]}
         return Response(json.dumps(data,indent=2),mimetype="application/json",
             headers={"Content-Disposition":"attachment; filename=sera-export.json"})
     @app.route("/api/account",methods=["DELETE"])
@@ -441,7 +511,7 @@ def register(app, reply_fn, rate_ok, stream_fn=None):
             if not u or not check_password_hash(u.pw,pw): return jsonify({"error":"Password confirm chey"}),401
         for c in s.query(Conversation).filter_by(owner=owner).all():
             s.query(Message).filter_by(conv_id=c.id).delete(); s.delete(c)
-        for model in (Upload,Project,Saved,Notification,Usage):
+        for model in (Upload,Project,Saved,Notification,Usage,Memory):
             s.query(model).filter_by(owner=owner).delete()
         if session.get("uid"):
             u=s.get(User,session["uid"])

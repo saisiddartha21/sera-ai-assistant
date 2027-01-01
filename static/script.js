@@ -6,6 +6,7 @@ const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&qu
 const md=s=>{let h=esc(s).replace(/!\[([^\]]*)\]\((https:[^)]+)\)/g,'<img class="genimg" alt="$1" src="$2" loading="lazy">')
  .replace(/```(\w*)\n([\s\S]*?)```/g,(m,lang,code)=>'<div class="codeblock"><span class="codelang">'+(lang||'code')+'</span><button class="copycode" type="button">⧉ Copy code</button><button class="previewcode" type="button">👁 Preview</button><pre><code>'+code.replace(/\b(def|class|return|import|from|if|else|elif|for|while|function|const|let|var|new|print|public|static|void|int|await|async)\b/g,'<span class="tok-k">$1</span>').replace(/(&quot;[^&]*?&quot;|'[^']*')/g,'<span class="tok-s">$1</span>').replace(/\b(\d+)\b/g,'<span class="tok-n">$1</span>')+'</code></pre></div>')
  .replace(/\[([^\]]+)\]\((https:[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>')
+ .replace(/\$\$([^$]+)\$\$/g,'<span class="math math-block">$1</span>').replace(/\$([^$\n]+)\$/g,'<span class="math">$1</span>')
  .replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
  // markdown tables -> artifact table
  h=h.replace(/(\|.+\|\n\|[\s:|-]+\|(?:\n\|.+\|)+)/g,m=>{const rows=m.trim().split('\n').filter((_,i)=>i!==1)
@@ -56,6 +57,11 @@ function renderRecent(){
 }
 let _busy=false;
 async function send(message,regen){
+ const fm=message.trim().match(/^forget\s+(\d+|all)$/i);
+ if(fm&&window._memRows){show('chat');add(message,'user');await getCsrf();
+  if(fm[1]==='all')await api('/api/memories',{method:'DELETE'});
+  else{const m=window._memRows[parseInt(fm[1])-1];if(m)await api('/api/memories/'+m.id,{method:'DELETE'})}
+  add('🧠 Memory delete chesa bro.','bot');return}
  if(_busy)return; _busy=true;
  show('chat');lastUser=message;
  if(!regen){add(message,'user');history.push({role:'user',content:message})}
@@ -280,6 +286,9 @@ async function api(path,opts={}){opts.headers={...(opts.headers||{}),'X-CSRF-Tok
   export:()=>clickId('tbExport'),
   edit:()=>clickId('v3Edit'),
   stop:()=>{clickId('v3Stop');show('chat');add('⏹ Stopped bro.','bot')},
+  memory:async()=>{show('chat');const rows=await (await fetch('/api/memories')).json();
+   add('🧠 **Na memories**\n'+(rows.length?rows.map((m,i)=>(i+1)+'. '+m.text).join('\n'):'Inka memories levu bro. "Remember that ..." ani cheppu, save chestha.')+'\n\nDelete cheyali ante number cheppu: `forget 1`','bot');
+   window._memRows=rows},
  };
  document.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',e=>{
   e.preventDefault();e.stopPropagation();close();
