@@ -113,8 +113,42 @@ def _gemini_config(custom=""):
 def gemini_reply(message,history=None,custom=""):
     """Official google-genai SDK. Returns text or None; quota errors recorded, never exposes key."""
     global _last_gemini_error
-    if not os.environ.get("GEMINI_API_KEY") or os.environ.get("SERA_DISABLE_LLM")=="1" and not os.environ.get("GEMINI_API_KEY"): return None
+    if not os.environ.get("GEMINI_API_KEY"): return None
     try:
+        client=_gemini_client(); r=None
+        for _m in _gemini_models():
+            try:
+                r=client.models.generate_content(model=_m,contents=_gemini_contents(message,history),config=_gemini_config(custom)); break
+            except Exception as _e:
+                if "404" not in str(_e) and "NOT_FOUND" not in str(_e): raise
+        if r is None: raise RuntimeError("no Gemini model available")
+        txt=(getattr(r,"text","") or "").strip()
+        if txt: _last_gemini_error=None; return txt[:8000]
+        _last_gemini_error="empty"
+    except Exception as e:
+        _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else type(e).__name__+": "+str(e)[:160]
+    return None
+def gemini_stream(message,history=None,custom=""):
+    """Yield real Gemini tokens. Raises on failure so caller can fall back."""
+    client=_gemini_client(); last=None
+    for _m in _gemini_models():
+        try:
+            got=False
+            for chunk in client.models.generate_content_stream(model=_m,contents=_gemini_contents(message,history),config=_gemini_config(custom)):
+                txt=getattr(chunk,"text","") or ""
+                if txt: got=True; yield txt
+            if got: return
+        except Exception as e:
+            last=e
+            if "404" not in str(e) and "NOT_FOUND" not in str(e): raise
+    if last: raise last
+def gemini_vision(raw,mime,question=""):
+    """Gemini image understanding + OCR. Returns text or None (no key/quota/failure)."""
+    global _last_gemini_error
+    if not os.environ.get("GEMINI_API_KEY"): return None
+    try:
+        from google.genai import types
+        prompt=(question.strip()[:500] or "Describe this image in detail. Transcribe ALL visible text exactly (OCR). Mention objects, people (no identity guessing), colours, layout, and any numbers/dates. If it is a screenshot/document, summarise its content and key points.")
         client=_gemini_client(); r=None
         for _m in _gemini_models():
             try:
@@ -129,34 +163,8 @@ def gemini_reply(message,history=None,custom=""):
         if txt: _last_gemini_error=None; return txt[:8000]
         _last_gemini_error="empty"
     except Exception as e:
-        _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
-    return None
-def gemini_stream(message,history=None,custom=""):
-    """Yield real Gemini tokens. Raises on failure so caller can fall back."""
-    client=_gemini_client()
-    for chunk in client.models.generate_content_stream(model=_gemini_models()[0],
-            contents=_gemini_contents(message,history),config=_gemini_config(custom)):
-        txt=getattr(chunk,"text","") or ""
-        if txt: yield txt
-def gemini_vision(raw,mime,question=""):
-    """Gemini image understanding + OCR. Returns text or None (no key/quota/failure)."""
-    global _last_gemini_error
-    if not os.environ.get("GEMINI_API_KEY"): return None
-    try:
-        from google.genai import types
-        prompt=(question.strip()[:500] or "Describe this image in detail. Transcribe ALL visible text exactly (OCR). Mention objects, people (no identity guessing), colours, layout, and any numbers/dates. If it is a screenshot/document, summarise its content and key points.")
-        client=_gemini_client(); r=None
-        for _m in _gemini_models():
-            try:
-                r=client.models.generate_content(model=_m,
-            contents=[{"role":"user","parts":[types.Part.from_text(text=prompt),types.Part.from_bytes(data=raw,mime_type=mime)]}],
-            config=types.GenerateContentConfig(system_instruction=SERA_PERSONALITY,temperature=0.4,max_output_tokens=int(os.environ.get("GEMINI_MAX_TOKENS","2048"))))
-        txt=(getattr(r,"text","") or "").strip()
-        if txt: _last_gemini_error=None; return txt[:8000]
-        _last_gemini_error="empty"
-    except Exception as e:
-        _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else "unavailable"
-        log.warning("gemini vision failed: %s %s",type(e).__name__,str(e)[:200]); globals().__setitem__("_last_gemini_error",type(e).__name__+": "+str(e)[:160])
+        _last_gemini_error="quota" if ("429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)) else type(e).__name__+": "+str(e)[:160]
+        log.warning("gemini vision failed: %s",_last_gemini_error)
     return None
 def _post_json(url,payload,headers=None,timeout=20):
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})})
