@@ -129,6 +129,8 @@ def reply(message,history=None,client="default"):
         return "**Nenu cheyagaligevi:**\n• 💬 General questions & explanations\n• 💻 Coding help — `python code for fibonacci`\n• 🧮 Math — `calculate 25*4+10`\n• ✅ Tasks — `add task study Python`, `show tasks`\n• 📝 Notes — `note my idea`\n• 🎤 Voice input (mic tap chey)\n• 😄 Joke / motivation\n\nTanglish lo kuda adugochu bro!"
     if " time" in msg and "capital" not in msg: return f"⏰ Ippudu time **{datetime.now(IST).strftime('%I:%M %p')} IST**."
     if any(p in msg for p in [" date"," today"," eeroju"]): return f"📅 Eeroju **{datetime.now(IST).strftime('%A, %d %B %Y')}**."
+    pm=re.search(r"(\d+(?:\.\d+)?)\s*(?:percent|%)\s+of\s+(\d+(?:\.\d+)?)",msg)
+    if pm: return f"🧮 **{pm.group(1)}% of {pm.group(2)} = {float(pm.group(1))*float(pm.group(2))/100:g}**"
     m=re.search(r"(?:calculate|calc|compute|what is|entha)\s+([\d\s\+\-\*/\.\(\)%]+)",msg)
     if m and any(c.isdigit() for c in m.group(1)):
         try:
@@ -204,7 +206,7 @@ def reply(message,history=None,client="default"):
     for k,v in CODE_TEMPLATES.items():
         if k in msg and any(w in msg for w in ["code","program","write","python","sql","example","chey"]): return f"Idigo bro **{k}** code:\n{v}"
     for k,v in sorted(KNOWLEDGE.items(),key=lambda x:-len(x[0])):
-        if k.strip() and re.search(r"\b"+re.escape(k.strip())+r"\b",msg): return v
+        if k.strip() and len(raw.split())<=6 and re.search(r"\b"+re.escape(k.strip())+r"\b",msg): return v
     ai=llm_reply(raw,history)
     if ai: return ai
     if raw.endswith("?") or msg.strip().split()[0:1] and msg.strip().split()[0] in ("what","why","how","when","where","who","enti","ela","enduku"):
